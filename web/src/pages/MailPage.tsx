@@ -141,6 +141,10 @@ export function MailPage({ user }: { user: CurrentUser }) {
       key={`${threadId}:${messageId ?? ''}`}
       threadId={threadId}
       messageId={messageId}
+      onResolveThread={(id) => {
+        if (focus.current?.threadId === threadId) focus.current.threadId = id;
+        setParams(selectMail(params, id, messageId), { replace: true });
+      }}
       inTrash={inTrash}
       merged={merged}
       onBack={narrow ? closeReader : undefined}
