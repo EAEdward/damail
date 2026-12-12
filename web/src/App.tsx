@@ -1,3 +1,4 @@
+import { publishIdentity } from './lib/liveSession';
 import { useQuery } from '@tanstack/react-query';
 import { Flex, Spin } from 'antd';
 import { useEffect } from 'react';
@@ -42,6 +43,10 @@ type AuthStatus = { needsSetup: boolean; user: CurrentUser | null };
 
 export function App() {
   const status = useQuery({ queryKey: ['auth'], queryFn: () => api<AuthStatus>('/api/auth/status') });
+  const userId = status.data?.user?.id;
+  useEffect(() => {
+    if (userId !== undefined) publishIdentity(userId);
+  }, [userId]);
   // 登录后以账号保存的语言为准（换了设备或在别处改过）
   const saved = status.data?.user?.locale;
   useEffect(() => {
@@ -70,7 +75,7 @@ export function App() {
       <Route path="/ai/channels" element={<Navigate to="/notify/channels" replace />} />
       <Route path="/settings/rules" element={<Navigate to="/ai/rules" replace />} />
       <Route path="/settings/audit" element={<Navigate to="/audit" replace />} />
-      <Route element={<AppLayout username={status.data.user.username} />}>
+      <Route element={<AppLayout userId={status.data.user.id} username={status.data.user.username} />}>
         <Route path="/" element={<OverviewPage username={status.data.user.username} />} />
         <Route path="/mail" element={<MailPage user={status.data.user} />} />
         <Route path="/outbox" element={<OutboxPage />} />
@@ -79,7 +84,7 @@ export function App() {
         <Route path="/contacts" element={<ContactsPage />} />
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/reports/:id" element={<ReportsPage />} />
-        <Route path="/settings/appearance" element={<AppearancePage />} />
+        <Route path="/settings/appearance" element={<AppearancePage userId={status.data.user.id} />} />
         <Route path="/settings/language" element={<LanguagePage />} />
         <Route path="/settings/accounts" element={<AccountsPage />} />
         <Route path="/settings/oauth" element={<OAuthAppsPage />} />

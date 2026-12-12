@@ -116,11 +116,7 @@ const aiInput = z.object({
   enabled: z.boolean(),
   channels: z.array(aiChannelInput).max(50),
   channelId: z.string(),
-  model: z
-    .string()
-    .trim()
-    .min(1, { error: () => L('请选择默认模型', 'Choose a default model') })
-    .max(200),
+  model: z.string().trim().max(200),
   effort: z.enum(EFFORTS),
   assistantChannelId: z.string().nullish(),
   assistantModel: z.string().trim().max(200).nullish(),
@@ -187,17 +183,14 @@ export const automationAdminRoutes = new Hono<AppEnv>()
     const body = aiInput.parse(await c.req.json());
     const ids = body.channels.map((ch) => ch.id);
     if (new Set(ids).size !== ids.length) throw new ActionError(L('渠道 id 重复', 'Duplicate channel id'), 400);
-    if (body.channels.length && !ids.includes(body.channelId)) throw new ActionError(L('请选择默认渠道', 'Choose a default channel'), 400);
     if (body.enabled && !body.channels.length) throw new ActionError(L('请先添加一个模型渠道', 'Add a model channel first'), 400);
-    const assistantChannelId = body.assistantChannelId && ids.includes(body.assistantChannelId) ? body.assistantChannelId : null;
-    const translateChannelId = body.translateChannelId && ids.includes(body.translateChannelId) ? body.translateChannelId : null;
     const { analysisEnabled, accountIds } = await getAiSettings();
     const saved = await saveAiSettings({
       ...body,
-      assistantChannelId,
+      assistantChannelId: body.assistantChannelId ?? null,
       assistantModel: body.assistantModel || null,
       assistantEffort: body.assistantEffort ?? null,
-      translateChannelId,
+      translateChannelId: body.translateChannelId ?? null,
       translateModel: body.translateModel || null,
       analysisEnabled,
       accountIds,

@@ -384,9 +384,12 @@ async function inJunk(folderId: number) {
   return f?.specialUse === '\\Junk';
 }
 
-/** 同步到新邮件时调用：只处理收件箱和垃圾邮件里的、近期的邮件（首次回溯和移回收件箱的旧邮件不触发） */
+/** 桌面通知和自动化使用相同的时间窗口，移回收件箱的旧邮件不触发。 */
+export const isRecentMessage = (date: Date) => Date.now() - date.getTime() <= 3 * 86400_000;
+
+/** 同步到新邮件时调用，只处理收件箱和垃圾邮件里的近期邮件。 */
 export async function onNewMessage(messageId: number, date: Date) {
-  if (Date.now() - date.getTime() > 3 * 86400_000) return;
+  if (!isRecentMessage(date)) return;
   await enqueue('process_message', { messageId });
 }
 

@@ -191,7 +191,7 @@ async function resolveThreadId(tx: Tx, accountId: number, messageId: string | nu
 }
 
 /** 返回本地邮件 ID；inserted 为 false 表示已存在（只更新了标记） */
-export async function ingestMessage(input: IncomingMessage): Promise<{ id: number; inserted: boolean; date: Date }> {
+export async function ingestMessage(input: IncomingMessage) {
   const flags = [...input.flags];
   const rawPath = await storeRaw(input.accountId, input.source);
 
@@ -231,7 +231,7 @@ export async function ingestMessage(input: IncomingMessage): Promise<{ id: numbe
 
   return db.transaction(async (tx) => {
     const threadId = await resolveThreadId(tx, input.accountId, messageId, refs, input.gmThreadId);
-    const values = {
+    const values = stripNul({
       accountId: input.accountId,
       folderId: input.folderId,
       uid: input.uid,
@@ -261,16 +261,16 @@ export async function ingestMessage(input: IncomingMessage): Promise<{ id: numbe
       rawPath,
       listInfo: withBodyUnsubscribe(parseListHeaders(input.source), { subject, inReplyTo, htmlBody: html, textBody: text }),
       searchText,
-    };
+    });
     const [row] = await tx
       .insert(messages)
-      .values(stripNul(values))
+      .values(values)
       .onConflictDoUpdate({
         target: [messages.folderId, messages.uid],
         set: { flags: values.flags, seen: values.seen, flagged: values.flagged, answered: values.answered },
       })
       // xmax = 0 说明这一行是新插入的，而不是冲突后更新的
       .returning({ id: messages.id, inserted: sql<boolean>`(xmax = 0)` });
-    return { id: row!.id, inserted: row!.inserted, date };
+    return { ...row!, date, seen: values.seen, threadId, sender: values.fromName?.trim() || values.fromAddress || '', subject: values.subject };
   });
 }

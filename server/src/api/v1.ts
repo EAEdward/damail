@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
-import { actorOf, requireAuth, requireScope, type AppEnv } from '../auth/index.js';
+import { actorOf, readSession, requireAuth, requireScope, type AppEnv } from '../auth/index.js';
 import { config } from '../config.js';
 import { audit, skipRequestAudit } from '../lib/audit.js';
 import { ActionError, deleteMessages, moveMessages, setFlags, setReplyDismissed, threadMessageIds } from '../services/actions.js';
@@ -420,26 +420,49 @@ export const v1Routes = new Hono<AppEnv>()
 
   .get('/events', (c) => {
     const scope = c.var.auth.scope;
+    // 将浏览器连接绑定到页面载入时的用户，防止重连时 Cookie 已切换。
+    const expected = c.req.query('userId');
+    if (expected !== undefined && expected !== String(c.var.auth.userId)) return c.body(null, 409);
+    const previews = c.var.auth.kind === 'session' && c.req.query('inbox') === '1';
     return streamSSE(c, async (stream) => {
       const queue: HubEvent[] = [];
       let wake: (() => void) | null = null;
       const unsubscribe = bus.subscribe((ev) => {
         if (scope.accountIds && !scope.accountIds.includes(ev.accountId)) return;
-        queue.push(ev);
+        queue.push(!previews && ev.type === 'messages.new' ? { ...ev, inbox: undefined } : ev);
         wake?.();
       });
-      stream.onAbort(unsubscribe);
+      stream.onAbort(() => {
+        unsubscribe();
+        wake?.();
+      });
       await stream.writeSSE({ event: 'ready', data: '{}' });
       while (!stream.aborted) {
         if (!queue.length) {
-          await Promise.race([new Promise<void>((r) => (wake = r)), stream.sleep(25_000)]);
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 25_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
           wake = null;
+          if (stream.aborted) break;
         }
         if (!queue.length) {
+          // 即使没有邮件摘要，也在心跳时断开已退出或过期的网页会话。
+          if (c.var.auth.kind === 'session' && (await readSession(c)) !== c.var.auth.userId) break;
           await stream.writeSSE({ event: 'ping', data: '{}' });
           continue;
         }
-        for (const ev of queue.splice(0)) await stream.writeSSE({ event: ev.type, data: JSON.stringify(ev) });
+        for (const ev of queue.splice(0)) {
+          // 长连接可能跨过退出登录或会话过期。仅向主动订阅且仍有效的网页会话发送邮件摘要。
+          if (ev.type === 'messages.new' && ev.inbox && !(await readSession(c))) {
+            unsubscribe();
+            return;
+          }
+          await stream.writeSSE({ event: ev.type, data: JSON.stringify(ev) });
+        }
       }
       unsubscribe();
     });

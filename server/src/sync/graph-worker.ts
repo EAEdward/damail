@@ -2,13 +2,13 @@ import { and, eq, inArray, isNull, notInArray, or } from 'drizzle-orm';
 import { config, pollIntervalMsOf } from '../config.js';
 import { db } from '../db/index.js';
 import { accounts, folders, messages, type Account, type Folder } from '../db/schema.js';
-import { bus } from '../lib/events.js';
+import { bus, newMessagesEvent } from '../lib/events.js';
 import { readCapped } from '../lib/read-capped.js';
 import { ingestMessage } from '../services/ingest.js';
 import { isReauthRequired } from '../services/oauth.js';
-import { onNewMessage } from '../services/pipeline.js';
+import { isRecentMessage, onNewMessage } from '../services/pipeline.js';
 import { describeGraphError, graphBatch, graphFetch, graphJson, GraphError } from './graph.js';
-import { isDefaultSynced, nextUid, StatusReporter } from './status.js';
+import { arrivalPolicy, type SyncPhase, isDefaultSynced, nextUid, StatusReporter } from './status.js';
 import { isMessageDataError } from '../lib/db-errors.js';
 
 const TRUNCATED_BYTES = 2 * 1024 * 1024;
@@ -188,7 +188,7 @@ export class GraphWorker {
       if (byId.length) continue;
       await db
         .insert(folders)
-        .values({ accountId: this.accountId, ...fields, syncEnabled: isDefaultSynced(f.path, specialUse) })
+        .values({ accountId: this.accountId, ...fields, syncEnabled: isDefaultSynced('graph', f.path, specialUse) })
         .onConflictDoUpdate({ target: [folders.accountId, folders.path], set: { ...fields, deltaLink: null } });
     }
     // 服务器上已不存在的文件夹，以及改走 Graph 之前 IMAP 留下的文件夹
@@ -211,9 +211,7 @@ export class GraphWorker {
 
   private async syncFolder(account: Account, folder: Folder) {
     if (!folder.remoteId) return;
-    const initial = !folder.deltaLink;
-    // 只有收件箱和垃圾邮件的增量新邮件进入自动化流程；首次回溯不触发
-    const automate = HOT_FOLDERS.includes(folder.specialUse ?? '') && !initial;
+    let phase: SyncPhase = folder.deltaLink ? 'incremental' : 'initial';
     let url: string | undefined = folder.deltaLink ?? this.initialDeltaUrl(folder);
     let deltaLink: string | undefined;
     let added = 0;
@@ -228,13 +226,18 @@ export class GraphWorker {
       } catch (err) {
         // 增量游标过期：从头同步（已入库的邮件只会更新标记）
         if (err instanceof GraphError && (err.status === 410 || err.code === 'SyncStateNotFound' || err.code === 'SyncStateInvalid')) {
+          if (phase !== 'incremental') throw err;
+          phase = 'reset';
+          deltaLink = undefined;
           url = this.initialDeltaUrl(folder);
           continue;
         }
         throw err;
       }
 
+      const { notify, automate } = arrivalPolicy('graph', folder, phase);
       let newInPage = 0;
+      const incoming = [];
       for (const item of page.value) {
         if (this.abort.signal.aborted) return;
         if (item['@removed']) {
@@ -286,11 +289,12 @@ export class GraphWorker {
           continue;
         }
         newInPage++;
+        if (notify && row.inserted && !row.seen && isRecentMessage(row.date)) incoming.push(row);
         if (automate && row.inserted) await onNewMessage(row.id, row.date);
       }
       if (newInPage) {
         added += newInPage;
-        bus.publish({ type: 'messages.new', accountId: this.accountId, folderId: folder.id, count: newInPage });
+        bus.publish(newMessagesEvent('graph', folder, newInPage, incoming));
       }
       url = page['@odata.nextLink'];
       deltaLink = page['@odata.deltaLink'] ?? deltaLink;
@@ -300,7 +304,7 @@ export class GraphWorker {
     const unread = await db.$count(messages, and(eq(messages.folderId, folder.id), eq(messages.seen, false)));
     await db
       .update(folders)
-      .set({ deltaLink: deltaLink ?? folder.deltaLink, unreadCount: unread, lastSyncAt: new Date() })
+      .set({ deltaLink: deltaLink ?? (phase === 'reset' ? null : folder.deltaLink), unreadCount: unread, lastSyncAt: new Date() })
       .where(eq(folders.id, folder.id));
     // 未读数写好之后再通知前端
     if (changed) bus.publish({ type: 'messages.updated', accountId: this.accountId, folderId: folder.id });

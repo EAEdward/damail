@@ -6,7 +6,6 @@ import {
   DeleteOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
-  PaperClipOutlined,
   StarFilled,
   StarOutlined,
   SyncOutlined,
@@ -17,13 +16,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, batchAction, threadBatchAction, withCopies, type MailLayout, type ThreadBatchAction, type ThreadSummary } from '../api';
 import { t } from '../i18n';
 import { useAccounts, useFolders } from '../hooks/data';
-import { colorFor, shortDate } from '../lib/format';
 import { mailRowId, type MailRow } from '../lib/mailLayout';
-import { WaitingLine } from './FollowUp';
-import { InsightTags } from './Insight';
-import { LabelTags } from './Labels';
+import { threadAccounts } from '../lib/threadAccounts';
 import { SenderAvatar } from './SenderAvatar';
 import { ThreadContextMenu, type ThreadMenuTarget } from './ThreadContextMenu';
+import { ThreadRowContent } from './ThreadRowContent';
 
 type Props = {
   layout: MailLayout;
@@ -74,7 +71,6 @@ export function ThreadList({ layout, view, accountId, folderId, inTrash, inJunk,
   const accounts = useAccounts();
   const folders = useFolders();
   const [boxRef, height] = useElementHeight<HTMLDivElement>();
-  const multiAccount = (accounts.data?.length ?? 0) > 1;
   const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
 
   // 同步目标：单个邮箱或文件夹视图只同步该邮箱；全部邮箱视图同步所有已启用邮箱
@@ -356,7 +352,6 @@ export function ThreadList({ layout, view, accountId, folderId, inTrash, inJunk,
   };
 
   const renderItem = (th: MailRow) => {
-    const sender = th.participants.length ? th.participants.join(t.threads.participantSep) : th.from.name || th.from.address || t.threads.unknownSender;
     const isChecked = checked.has(th.rowId);
     return (
       <div
@@ -391,48 +386,7 @@ export function ThreadList({ layout, view, accountId, folderId, inTrash, inJunk,
             <SenderAvatar address={th.from.address} name={th.from.name || th.from.address || '?'} />
           )}
         </button>
-        <div className="thread-body">
-          <div className="line">
-            {th.unread ? <span className="unread-dot" /> : <span style={{ width: 8, flex: 'none' }} />}
-            <Typography.Text strong={th.unread} className="ellipsis" style={{ flex: 1 }}>
-              {sender}
-            </Typography.Text>
-            {th.messageCount > 1 && <Typography.Text type="secondary">{th.messageCount}</Typography.Text>}
-            {th.hasAttachments && <PaperClipOutlined style={{ color: token.colorTextSecondary }} />}
-            {th.flagged && <StarFilled style={{ color: token.colorWarning }} />}
-            <Typography.Text type="secondary" style={{ fontSize: 12, flex: 'none' }}>
-              {shortDate(th.lastDate)}
-            </Typography.Text>
-          </div>
-          <div className="line" style={{ paddingLeft: 14, marginTop: 2 }}>
-            <Typography.Text strong={th.unread} className="ellipsis thread-subject">
-              {th.subject || t.threads.noSubject}
-            </Typography.Text>
-            <span className="thread-tags">
-              <InsightTags insight={th.insight} risk={th.risk} />
-              <LabelTags labels={th.labels} />
-              {multiAccount &&
-                th.accountIds.map((id) => {
-                  const acc = accountById.get(id);
-                  return acc ? (
-                    <span key={id} className="thread-account" title={acc.email}>
-                      <i style={{ background: acc.color ?? colorFor(acc.id) }} />
-                      <span>{acc.name}</span>
-                    </span>
-                  ) : null;
-                })}
-            </span>
-          </div>
-          <div className="line" style={{ paddingLeft: 14, marginTop: 2 }}>
-            {th.waiting ? (
-              <WaitingLine waiting={th.waiting} />
-            ) : (
-              <Typography.Text type="secondary" className="ellipsis" style={{ fontSize: 13 }}>
-                {th.snippet || ' '}
-              </Typography.Text>
-            )}
-          </div>
-        </div>
+        <ThreadRowContent thread={th} accounts={threadAccounts(th.accountIds, accountById, scopedToSingle)} />
       </div>
     );
   };
@@ -474,8 +428,9 @@ export function ThreadList({ layout, view, accountId, folderId, inTrash, inJunk,
       />
       {checked.size ? (
         <>
-          <Typography.Text strong style={{ whiteSpace: 'nowrap' }}>
-            {wording.selected(checked.size)}
+          <Typography.Text strong aria-label={wording.selected(checked.size)} style={{ whiteSpace: 'nowrap' }}>
+            <span className="thread-selected-label">{wording.selected(checked.size)}</span>
+            <span className="thread-selected-count">{checked.size}</span>
           </Typography.Text>
           <Flex gap={2} style={{ marginLeft: 'auto' }}>
             {inJunk ? batchButton('inbox', t.threads.moveToInbox, <InboxOutlined />) : batchButton('archive', t.threads.archive, <ContainerOutlined />)}
@@ -493,7 +448,7 @@ export function ThreadList({ layout, view, accountId, folderId, inTrash, inJunk,
         <>
           <Typography.Text type="secondary" ellipsis style={{ fontSize: 12, flex: 1, minWidth: 0 }}>
             {query.hasNextPage ? wording.loaded(items.length) : wording.total(items.length)}
-            {items.length > 0 && ` · ${t.threads.dragHint}`}
+            {items.length > 0 && <span className="thread-drag-hint"> · {t.threads.dragHint}</span>}
           </Typography.Text>
           {filterable && (
             <Segmented
@@ -524,7 +479,7 @@ export function ThreadList({ layout, view, accountId, folderId, inTrash, inJunk,
   );
 
   return (
-    <Flex vertical style={{ height: '100%' }}>
+    <Flex vertical className="thread-panel" style={{ height: '100%' }}>
       {toolbar}
       <ThreadContextMenu single={single} target={menu} inTrash={inTrash} inJunk={inJunk} onClose={() => setMenu(null)} onOpen={onSelect} runBatch={runBatch} />
       <div ref={boxRef} className={`thread-list${dragging ? ' dragging' : ''}`} style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>

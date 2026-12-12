@@ -443,12 +443,12 @@ export default function AssistantPanel({ open, expanded, username, onClose, onEx
                         prefix={<ThunderboltOutlined />}
                         value={modelValue}
                         onChange={(v: string) => choose(MODEL_KEY, v, setPick)}
-                        labelRender={({ value }) => (value ? String(value).split(SEP)[1] : (opts?.default.model ?? t.assistant.defaultModelPlain))}
+                        labelRender={({ value }) => (value ? String(value).split(SEP)[1] : (opts?.default.model || t.assistant.defaultModelPlain))}
                         popupMatchSelectWidth={false}
                         style={{ flex: '0 1 auto', minWidth: 0, maxWidth: 200 }}
                         aria-label={t.assistant.model}
                         options={[
-                          { value: '', label: opts ? t.assistant.defaultModel(opts.default.model) : t.assistant.defaultModelPlain },
+                          { value: '', label: opts?.default.model ? t.assistant.defaultModel(opts.default.model) : t.assistant.defaultModelPlain },
                           ...(opts?.channels
                             .filter((c) => c.models.length)
                             .map((c) => ({ label: c.name, title: c.name, options: c.models.map((m) => ({ value: `${c.id}${SEP}${m}`, label: m })) })) ?? []),

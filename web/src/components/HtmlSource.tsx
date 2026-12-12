@@ -2,6 +2,7 @@ import { EditOutlined, EyeOutlined } from '@ant-design/icons';
 import { Button, Segmented, Tooltip } from 'antd';
 import { useDeferredValue, useState, type KeyboardEvent } from 'react';
 import { t } from '../i18n';
+import scrollbarStyles from '../scrollbars.css?inline';
 
 /** 在隔离的 iframe 里显示 HTML：不执行脚本、不能访问 DaMail 页面 */
 export function HtmlPreview({ html, className }: { html: string; className?: string }) {
@@ -11,7 +12,11 @@ export function HtmlPreview({ html, className }: { html: string; className?: str
       title={t.compose.htmlPreview}
       sandbox=""
       // 让预览和发出去的效果接近：白底、系统字体
-      srcDoc={`<!doctype html><meta charset="utf-8"><base target="_blank"><style>body{margin:16px;font:14px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;color:#1f1f1f;background:#fff;word-break:break-word}img{max-width:100%}</style>${html}`}
+      srcDoc={`<!doctype html><meta charset="utf-8"><base target="_blank"><style>
+        ${scrollbarStyles}
+        body{margin:16px;font:14px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;color:#1f1f1f;background:#fff;word-break:break-word}
+        img{max-width:100%}
+      </style>${html}`}
     />
   );
 }

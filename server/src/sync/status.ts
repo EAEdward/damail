@@ -1,15 +1,27 @@
 import { eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
-import { accounts, folders, type Account } from '../db/schema.js';
-import { bus } from '../lib/events.js';
+import { accounts, folders, type Account, type Folder } from '../db/schema.js';
+import { bus, isInbox, type MailProtocol } from '../lib/events.js';
 import { emitEvent } from '../services/notify.js';
 import { L } from '../i18n/index.js';
+
+export type SyncPhase = 'initial' | 'incremental' | 'reset';
+
+/** Graph 重建游标保留本地邮件，可对新入库的邮件执行自动化。IMAP 重建会清空本地缓存。 */
+export function arrivalPolicy(protocol: MailProtocol, folder: Pick<Folder, 'path' | 'specialUse'>, phase: SyncPhase) {
+  const inbox = isInbox(protocol, folder);
+  const processNew = phase === 'incremental' || (protocol === 'graph' && phase === 'reset');
+  return {
+    notify: phase === 'incremental' && inbox,
+    automate: processNew && (inbox || folder.specialUse === '\\Junk'),
+  };
+}
 
 // 新发现的文件夹默认同步这几类，其他文件夹由用户在「同步文件夹」里开启；已有文件夹保留用户的设置
 const DEFAULT_SYNCED = ['\\Inbox', '\\Sent', '\\Drafts', '\\Junk', '\\Trash'];
 
-export function isDefaultSynced(path: string, specialUse?: string | null) {
-  return path.toUpperCase() === 'INBOX' || DEFAULT_SYNCED.includes(specialUse ?? '');
+export function isDefaultSynced(protocol: MailProtocol, path: string, specialUse?: string | null) {
+  return (protocol === 'imap' && path.toUpperCase() === 'INBOX') || DEFAULT_SYNCED.includes(specialUse ?? '');
 }
 
 /** 同一账户两次异常通知的最短间隔：失败与恢复来回切换时不刷屏 */

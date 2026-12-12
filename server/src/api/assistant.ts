@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { requireSession, type AppEnv } from '../auth/index.js';
 import type { AssistantMessage, AssistantStep } from '../db/schema.js';
 import { L } from '../i18n/index.js';
-import { EFFORTS, getAiSettings } from '../services/ai.js';
+import { EFFORTS, getAiSettings, getAssistantAiConfig } from '../services/ai.js';
 import { runAssistant, type AssistantEvent } from '../services/assistant.js';
 import { getThreadSubject } from '../services/mail.js';
 import {
@@ -51,16 +51,10 @@ export const assistantRoutes = new Hono<AppEnv>()
   .get('/assistant/models', async (c) => {
     // 对话框里的模型下拉：各渠道的模型，以及模型配置里助手默认用的模型
     const s = await getAiSettings();
-    const followDefault = !s.assistantChannelId || s.assistantChannelId === s.channelId;
-    const ch = s.channels.find((x) => x.id === (followDefault ? s.channelId : s.assistantChannelId));
+    const { channelId, model, provider, effort } = await getAssistantAiConfig();
     return c.json({
       channels: s.channels.map(({ id, name, provider, models }) => ({ id, name, provider, models })),
-      default: {
-        channelId: ch?.id ?? null,
-        model: s.assistantModel || (followDefault ? s.model : (ch?.models[0] ?? s.model)),
-        provider: ch?.provider ?? 'anthropic',
-        effort: s.assistantEffort,
-      },
+      default: { channelId, model, provider, effort },
     });
   })
   .get('/assistant/conversations', async (c) => c.json({ items: await listConversations(c.var.auth.userId) }))

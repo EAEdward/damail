@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import OpenAI from 'openai';
 import { z } from 'zod';
 import { db } from '../db/index.js';
@@ -9,6 +9,7 @@ import type { AiPhishing } from '../lib/phishing.js';
 import { decryptSecret, encryptSecret, stableUuid } from '../lib/crypto.js';
 import { truncateCodePoints } from '../lib/strip-nul.js';
 import { setAnthropicUsage, setOpenAIResponsesUsage, setOpenAIUsage, trackAi, type AiPurpose } from './ai-usage.js';
+import { ActionError } from './actions.js';
 import { RetryableError } from './jobs.js';
 import { parseRetryAfter, RateLimitError } from './ai-limit.js';
 import { getSystemLocale, L, t } from '../i18n/index.js';
@@ -203,6 +204,25 @@ export async function saveAiSettings(
     channels: Array<Omit<AiChannel, 'apiKey' | 'headers' | 'concurrency'> & { apiKey?: string; headers?: Record<string, string>; concurrency?: number | null }>;
   },
 ) {
+  // 模型列表只提供候选，不能根据旧配置推断最终提交的名称是否为手填。
+  const ids = new Set(next.channels.map((ch) => ch.id));
+  const channelId = ids.size ? next.channelId : '';
+  const model = ids.size ? next.model.trim() : '';
+  if (ids.size && !ids.has(channelId)) throw new ActionError(L('请选择默认渠道', 'Choose a default channel'));
+  if (ids.size && !model) throw new ActionError(L('请选择默认模型', 'Choose a default model'));
+
+  function secondary(id: string | null, name: string | null) {
+    // 失效引用的模型不能直接交给默认渠道调用。
+    if (!ids.size || (id && !ids.has(id))) return { id: null, model: null };
+    const selected = name?.trim() || null;
+    if (id && id !== channelId && !selected) {
+      throw new ActionError(L('请为单独指定的渠道选择模型', 'Choose a model for each separate channel'));
+    }
+    return { id: id || null, model: selected };
+  }
+
+  const assistant = secondary(next.assistantChannelId, next.assistantModel);
+  const translate = secondary(next.translateChannelId, next.translateModel);
   const current = await getAiSettings();
   const channels: StoredChannel[] = next.channels.map(({ apiKey, headers, ...ch }) => {
     const existing = current.channels.find((c) => c.id === ch.id);
@@ -214,7 +234,16 @@ export async function saveAiSettings(
       ...(Object.keys(mergedHeaders).length ? { headersEnc: encryptSecret(JSON.stringify(mergedHeaders)) } : {}),
     };
   });
-  const value = { ...next, channels };
+  const value = {
+    ...next,
+    channels,
+    channelId,
+    model,
+    assistantChannelId: assistant.id,
+    assistantModel: assistant.model,
+    translateChannelId: translate.id,
+    translateModel: translate.model,
+  };
   await db
     .insert(settings)
     .values({ key: 'ai', value })
@@ -225,8 +254,16 @@ export async function saveAiSettings(
 
 /** 只改自动分析的开关和范围，渠道、模型和 Key 保持不变 */
 export async function saveAnalysisSettings(next: Pick<AiSettings, 'analysisEnabled' | 'accountIds'>) {
-  const cur = await getAiSettings();
-  return saveAiSettings({ ...cur, ...next, channels: cur.channels.map(({ apiKey: _k, headers: _h, ...ch }) => ch) });
+  const patch = { analysisEnabled: next.analysisEnabled, accountIds: next.accountIds };
+  await db
+    .insert(settings)
+    .values({ key: 'ai', value: { channels: [], ...patch } })
+    .onConflictDoUpdate({
+      target: settings.key,
+      set: { value: sql`${settings.value} || ${JSON.stringify(patch)}::jsonb`, updatedAt: new Date() },
+    });
+  cached = null;
+  return getAiSettings();
 }
 
 function resolve(s: AiSettings, channelId: string | null, model: string, effort: Effort): AiConfig {
@@ -263,6 +300,14 @@ export async function getAiConfig(): Promise<AiConfig> {
   return resolve(s, s.channelId, s.model, s.effort);
 }
 
+// 旧配置可能引用已经删除的渠道，或给独立渠道留了空模型。回退时渠道和模型必须一起切换。
+function resolveSecondary(s: AiSettings, id: string | null, model: string | null) {
+  if (!id || id === s.channelId) return resolve(s, s.channelId, model || s.model, s.effort);
+  const channel = s.channels.find((ch) => ch.id === id);
+  const selected = model || channel?.models[0];
+  return channel && selected ? resolve(s, id, selected, s.effort) : resolve(s, s.channelId, s.model, s.effort);
+}
+
 export type AssistantOverride = { channelId?: string; model?: string; effort?: Effort };
 
 /**
@@ -274,19 +319,18 @@ export async function getAssistantAiConfig(override: AssistantOverride = {}) {
   if (override.model) {
     const picked = s.channels.find((c) => c.id === override.channelId);
     if (!picked) throw new AiError(t().ai.errors.channelMissing);
-    return { ...resolve(s, picked.id, override.model, s.effort), effort: override.effort ?? s.assistantEffort };
+    // 对话框只能临时选择列表项，旧缓存里的选项移除后使用当前助手配置。
+    if (picked.models.includes(override.model)) {
+      return { ...resolve(s, picked.id, override.model, s.effort), effort: override.effort ?? s.assistantEffort };
+    }
   }
-  const ch = s.assistantChannelId && s.assistantChannelId !== s.channelId ? s.channels.find((c) => c.id === s.assistantChannelId) : undefined;
-  const model = s.assistantModel || (ch ? (ch.models[0] ?? s.model) : s.model);
-  return { ...resolve(s, ch?.id ?? s.channelId, model, s.effort), effort: override.effort ?? s.assistantEffort };
+  return { ...resolveSecondary(s, s.assistantChannelId, s.assistantModel), effort: override.effort ?? s.assistantEffort };
 }
 
-/** 翻译用的配置：和助手一样可以单独选渠道和模型，换了渠道又没选模型时用那个渠道的第一个模型 */
+/** 翻译和助手使用相同的渠道、模型回退规则。 */
 export async function getTranslateAiConfig() {
   const s = await getAiSettings();
-  const ch = s.translateChannelId && s.translateChannelId !== s.channelId ? s.channels.find((c) => c.id === s.translateChannelId) : undefined;
-  const model = s.translateModel || (ch ? (ch.models[0] ?? s.model) : s.model);
-  return { ...resolve(s, ch?.id ?? s.channelId, model, s.effort), language: s.translateLanguage };
+  return { ...resolveSecondary(s, s.translateChannelId, s.translateModel), language: s.translateLanguage };
 }
 
 export function publicAiSettings(s: AiSettings) {

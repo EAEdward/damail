@@ -116,7 +116,15 @@ Open your DaMail instance over HTTPS to install it in a supported browser. Launc
 - **Android Chrome**: choose **Add to Home screen** or **Install app** from the browser menu.
 - **iPhone / iPad Safari**: open the Share menu and choose **Add to Home Screen**. Keep **Open as Web App** enabled if that option appears.
 
-Local development also works over `http://localhost` or `http://127.0.0.1`. Access through a LAN IP address or domain requires HTTPS. The installed app still needs a network connection; offline mail, background sync and system push notifications are not supported.
+Local development also works over `http://localhost` or `http://127.0.0.1`. Access through a LAN IP address or domain requires HTTPS. The installed app still needs a network connection. Offline mail and background sync are unavailable.
+
+## Desktop notifications
+
+Open DaMail over HTTPS or on `localhost`. In **General → Appearance**, turn on **Desktop notifications** and allow notifications in your browser. The setting is off by default and saved separately for each user in this browser. Resetting the appearance leaves it unchanged.
+
+Keep a DaMail tab or PWA window open. When you switch away, DaMail alerts you only to new unread Inbox messages from the last 3 days. Initial sync and sync cursor resets are silent.
+
+An alert shows the sender and subject for a single message or a summary for a batch. Click it to open the conversation or Inbox. There is no background push after you close all DaMail windows and tabs.
 
 ## Backups
 

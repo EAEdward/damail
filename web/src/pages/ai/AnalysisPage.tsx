@@ -211,7 +211,7 @@ export function AnalysisPage() {
 
               <SettingRow title={t.analysis.model} desc={t.analysis.modelDesc}>
                 <Space size={8} wrap>
-                  <Tag style={{ marginInlineEnd: 0 }}>{d.ai.model}</Tag>
+                  {d.ai.model && <Tag style={{ marginInlineEnd: 0 }}>{d.ai.model}</Tag>}
                   {d.ai.channelName && <Typography.Text type="secondary">{d.ai.channelName}</Typography.Text>}
                   <Link to="/ai/models">{t.analysis.change}</Link>
                 </Space>

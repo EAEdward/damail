@@ -1,3 +1,4 @@
+import { publishIdentity } from '../lib/liveSession';
 import {
   AlertOutlined,
   ApiOutlined,
@@ -222,16 +223,16 @@ const STATUS_TOKEN: Record<Exclude<AccountSummary['status'], 'idle'>, 'colorPrim
   disabled: 'colorTextQuaternary',
 };
 
-export function AppLayout({ username }: { username: string }) {
+export function AppLayout({ username, userId }: { username: string; userId: number }) {
   return (
     <ComposeProvider>
-      <Shell username={username} />
+      <Shell userId={userId} username={username} />
     </ComposeProvider>
   );
 }
 
-function Shell({ username }: { username: string }) {
-  useLiveEvents();
+function Shell({ username, userId }: { username: string; userId: number }) {
+  useLiveEvents(userId);
   const compose = useCompose();
   const pending = usePendingDrafts();
   const pendingCount = pending.data?.length ?? 0;
@@ -711,6 +712,7 @@ function Shell({ username }: { username: string }) {
   const logout = async () => {
     try {
       await api('/api/auth/logout', { method: 'POST' });
+      publishIdentity(null);
     } catch (e) {
       message.error((e as Error).message);
       return;
@@ -925,7 +927,7 @@ function Shell({ username }: { username: string }) {
         breakpoint="lg"
         theme="light"
         className="app-sider"
-        style={{ overflow: 'hidden', transition: resizing ? 'none' : undefined }}
+        style={{ transition: resizing ? 'none' : undefined }}
       >
         {/* 固定内容宽度，收起动画时菜单不被挤压换行；按分区重建，切换分区或面板出现时菜单淡入滑入 */}
         <Flex key={section} vertical className="app-sider-inner" style={{ height: '100%', width: siderWidth }}>
@@ -989,17 +991,17 @@ function Shell({ username }: { username: string }) {
             title={t.layout.resizeHint}
             onPointerDown={(e) => {
               e.preventDefault();
-              const left = e.currentTarget.parentElement!.getBoundingClientRect().left;
+              const startX = e.clientX;
               e.currentTarget.setPointerCapture(e.pointerId);
               setResizing(true);
               const el = e.currentTarget;
-              const move = (ev: PointerEvent) => setSiderWidth(clampWidth(ev.clientX - left));
+              const move = (ev: PointerEvent) => setSiderWidth(clampWidth(siderWidth + ev.clientX - startX));
               const up = (ev: PointerEvent) => {
                 el.removeEventListener('pointermove', move);
                 el.removeEventListener('pointerup', up);
                 el.removeEventListener('pointercancel', up);
                 setResizing(false);
-                resize(ev.clientX - left);
+                resize(siderWidth + ev.clientX - startX);
               };
               el.addEventListener('pointermove', move);
               el.addEventListener('pointerup', up);

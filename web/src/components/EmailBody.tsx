@@ -6,6 +6,7 @@ import { attachmentUrl, type MessageDetail } from '../api';
 import { t } from '../i18n';
 import { rewriteCids } from '../lib/cid';
 import { checkLinkClick, splitUrlHighlight } from '../lib/securityLink';
+import scrollbarStyles from '../scrollbars.css?inline';
 
 const REMOTE_PATTERN = /(?:src|background|srcset)\s*=\s*["']?\s*(?:https?:)?\/\/|url\(\s*["']?\s*(?:https?:)?\/\//i;
 
@@ -39,6 +40,7 @@ function buildSrcDoc(message: MessageDetail, allowRemote: boolean) {
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <base target="_blank">
 <style>
+  ${scrollbarStyles}
   html,body{margin:0;padding:0;background:#fff}
   body{padding:16px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#1f1f1f;word-break:break-word;overflow-wrap:anywhere}
   img{max-width:100%;height:auto}

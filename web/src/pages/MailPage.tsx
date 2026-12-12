@@ -162,7 +162,13 @@ export function MailPage({ user }: { user: CurrentUser }) {
 
   return (
     <Flex vertical style={{ height: '100%' }}>
-      <Flex align="center" gap={12} style={{ padding: '10px 16px', borderBottom: `1px solid ${token.colorSplit}`, flex: 'none' }}>
+      <Flex
+        align="center"
+        justify={narrow ? 'center' : undefined}
+        wrap={narrow ? 'wrap' : 'nowrap'}
+        gap={narrow ? 8 : 12}
+        style={{ padding: narrow ? '8px 10px' : '10px 16px', borderBottom: `1px solid ${token.colorSplit}`, flex: 'none' }}
+      >
         {!narrow && (
           <Typography.Title level={5} ellipsis style={{ margin: 0, minWidth: 0, flex: '0 1 auto', maxWidth: 280 }}>
             {title}
