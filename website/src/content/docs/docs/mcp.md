@@ -49,6 +49,10 @@ Clients that cannot take an API key, such as ChatGPT, sign in with OAuth — see
 - Keys can only change drafts they created; approving or rejecting happens in the web app only
 - Model and notification channel settings contain secrets and can only be managed in the web app
 
+## When the AI budget runs out
+
+If `semantic_search` or `translate_email` returns `ai_budget_exceeded`, tell the user that continuing may incur extra charges. Only after the user explicitly agrees, retry that tool call with `confirm_budget: true`. Each subsequent call needs separate approval. Reading a saved translation needs no approval, but requesting a new translation with `force: true` does.
+
 ## Sending with and without `send`
 
 Here is what happens when an agent sends the same test email:

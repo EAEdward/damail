@@ -4,6 +4,7 @@ import { aiRequests } from '../db/schema.js';
 import { acquireAiSlot, noteAiSuccess, noteRateLimited, RateLimitError } from './ai-limit.js';
 import { checkAiBudget, recordBudgetedRequest } from './ai-budget.js';
 import type { AiConfig, ModelPrice } from './ai.js';
+import { DeferredError, RetryableError } from './jobs.js';
 import { TZ, addDays, rows, startOfDay } from './reports.js';
 
 export const AI_PURPOSES = ['classify', 'reply', 'report', 'search', 'title', 'assistant', 'translate', 'labels', 'test'] as const;
@@ -49,8 +50,8 @@ export async function recordAiRequest(c: CallInfo, purpose: AiPurpose, r: { star
   }
 }
 
-// 被限流时，等渠道暂停结束后再试几次
-const RATE_LIMIT_RETRIES = 2;
+// 限流和预算检查接管的瞬态重试共用上限，避免交替报错时反复请求。
+const MAX_RETRIES = 2;
 
 /**
  * 包一层调用：run 里把接口返回的用量写进 usage，成功失败都会记一条。
@@ -63,10 +64,12 @@ export async function trackAi<T>(c: CallInfo, purpose: AiPurpose, run: (usage: A
     if (guarded) await checkAiBudget();
     const release = await acquireAiSlot(c);
     let started: number | undefined;
+    let limited = false;
+    let retryDelay = 0;
     const usage: AiUsage = {};
     try {
       // 等到渠道名额后再检查。预算生效时由外层处理重试，避免 SDK 内部重试绕过检查。
-      const limited = guarded && await checkAiBudget();
+      limited = guarded && await checkAiBudget();
       started = Date.now();
       const out = await run(usage, limited ? 0 : undefined);
       noteAiSuccess(c.channelId);
@@ -75,12 +78,19 @@ export async function trackAi<T>(c: CallInfo, purpose: AiPurpose, run: (usage: A
     } catch (err) {
       if (started === undefined) throw err;
       await recordAiRequest(c, purpose, { started, usage, error: (err as Error).message || String(err) });
-      if (!(err instanceof RateLimitError)) throw err;
-      noteRateLimited(c.channelId, err.retryAfterMs);
-      if (attempt >= RATE_LIMIT_RETRIES) throw err;
+      if (err instanceof RateLimitError) {
+        noteRateLimited(c.channelId, err.retryAfterMs);
+      } else if (limited && err instanceof RetryableError && !(err instanceof DeferredError)) {
+        // 只补回本轮禁用的 SDK 重试。网络和 5xx 故障不暂停整个渠道。
+        retryDelay = 500 * 2 ** attempt;
+      } else {
+        throw err;
+      }
+      if (attempt >= MAX_RETRIES) throw err;
     } finally {
       release();
     }
+    if (retryDelay) await new Promise((resolve) => setTimeout(resolve, retryDelay));
   }
 }
 

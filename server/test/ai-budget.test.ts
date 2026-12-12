@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import { eq } from 'drizzle-orm';
-import { Browser, PASSWORD, setup, type Env } from './helpers.js';
+import { Browser, callTool, PASSWORD, setup, type Env } from './helpers.js';
 
 let env: Env;
 let browser: Browser;
@@ -189,6 +189,94 @@ test('重试前重新核对预算，已确认的手动请求仍计费', async ()
     u.outputTokens = 0;
   });
   assert.equal((await budget.getAiBudget()).daily.spent, 11);
+});
+
+test('预算充足时报告摘要遇到连接错误和 503 后恢复，每次尝试都经过外层记账', async (t) => {
+  await budget.saveAiBudget(daily);
+  const ai = await import('../src/services/ai.js');
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    if (calls === 1) throw new TypeError('connection reset');
+    if (calls === 2) return Response.json({ error: { message: 'unavailable' } }, { status: 503 });
+    return Response.json({ choices: [{ message: { content: 'summary' } }], usage: { prompt_tokens: 1e6, completion_tokens: 0 } });
+  });
+  assert.equal(await ai.generateText('system', 'user', { purpose: 'report' }), 'summary');
+  assert.equal(calls, 3);
+  const { totals } = await usage.getAiStats(1);
+  assert.equal(totals.requests, 3);
+  assert.equal(totals.errors, 2);
+  assert.equal((await budget.getAiBudget()).daily.spent, 1);
+  assert.equal(gate.aiChannelStatus().test?.limitedCount, 0);
+});
+
+test('瞬态故障最多重试两次，保留 SDK 重试时不叠加，永久错误直接返回', async () => {
+  async function attempts(error: Error, expectedRetries?: number, budgetConfirmed = false) {
+    let calls = 0;
+    await assert.rejects(
+      usage.trackAi({ ...channel, budgetConfirmed }, 'labels', async (_, maxRetries) => {
+        assert.equal(maxRetries, expectedRetries);
+        calls++;
+        throw error;
+      }),
+      (err) => err === error,
+    );
+    return calls;
+  }
+  const transient = new jobs.RetryableError('503');
+  assert.equal(await attempts(transient), 1);
+  await budget.saveAiBudget({ ...daily, daily: null, monthly: 10 });
+  assert.equal(await attempts(transient, undefined, true), 1);
+  assert.equal(await attempts(new Error('400'), 0), 1);
+  assert.equal(await attempts(transient, 0), 3);
+});
+
+test('标签推荐退避时释放渠道名额，其他请求耗尽预算后不再重试', async () => {
+  await budget.saveAiBudget(daily);
+  let calls = 0;
+  const pending = usage.trackAi(channel, 'labels', async () => {
+    calls++;
+    throw new jobs.RetryableError('connection reset');
+  });
+  const stopped = assert.rejects(pending, budget.AiBudgetExceeded);
+  for (let i = 0; i < 100 && (!calls || gate.aiGateState('test')?.active); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(gate.aiGateState('test')?.active, 0);
+  await charge(10);
+  await stopped;
+  assert.equal(calls, 1);
+});
+
+test('MCP 搜索和翻译只接受本次超额确认，读取已有译文免费，重新翻译仍需确认', async (t) => {
+  await budget.saveAiBudget(daily);
+  await charge(10);
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (!url.startsWith('http://127.0.0.1:9/')) return realFetch(input, init);
+    calls++;
+    const content = JSON.stringify({ intent: 'find', filters: '', keywords: [], results: [], subject: 'subject', body: 'translated' });
+    return Response.json({ choices: [{ message: { content } }], usage: { prompt_tokens: 1e6, completion_tokens: 0 } });
+  });
+  const id = env.messages.home.id;
+  for (const [name, args] of [['semantic_search', { query: 'work' }], ['translate_email', { id, force: true }]] as const) {
+    const before = calls;
+    const blocked = await callTool(env, env.apiKey.value, name, args);
+    assert.equal(blocked.json.result?.isError, true);
+    assert.match(blocked.json.result?.content?.[0]?.text ?? '', /ai_budget_exceeded.*confirm_budget/);
+    assert.equal(calls, before);
+    const ok = await callTool(env, env.apiKey.value, name, { ...args, confirm_budget: true });
+    assert.equal(ok.json.result?.isError, undefined, ok.text);
+    assert.ok(calls > before);
+    const after = calls;
+    assert.equal((await callTool(env, env.apiKey.value, name, args)).json.result?.isError, true);
+    assert.equal(calls, after);
+  }
+  const beforeCache = calls;
+  const cached = await callTool(env, env.apiKey.value, 'translate_email', { id });
+  assert.match(cached.json.result?.content?.[0]?.text ?? '', /translated/);
+  assert.equal(calls, beforeCache);
+  assert.equal((await budget.getAiBudget()).daily.spent, 10 + calls);
 });
 
 test('手动操作必须确认，未确认前不创建会话、任务或请求，已缓存的译文可读', async () => {
