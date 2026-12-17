@@ -12,6 +12,7 @@ function subKey(purpose: string): Buffer {
 const encKey = subKey('mailhub:secrets');
 const sessionKey = subKey('mailhub:session');
 const stableIdKey = subKey('mailhub:stable-id');
+const tgPreviewKey = subKey('damail:tg-preview');
 
 /** 由 scope 派生稳定的 UUID 形式 ID：同一实例同一 scope 始终相同，不同实例互不相同，反推不出 scope */
 export function stableUuid(scope: string): string {
@@ -71,6 +72,42 @@ export function verifySession<T>(token: string): T | null {
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
   try {
     return JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as T;
+  } catch {
+    return null;
+  }
+}
+
+export type TgPreviewPayload = { messageId: number; exp: number };
+
+/** Telegram Mini App 预览令牌：base64url(json).hmac，使用独立子密钥且校验过期时间 */
+export function signTgPreview(payload: TgPreviewPayload): string {
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = createHmac('sha256', tgPreviewKey).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+export function verifyTgPreview(token: string, nowSec = Math.floor(Date.now() / 1000)): TgPreviewPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [body, sig] = parts;
+  if (!body || !sig) return null;
+  const expected = createHmac('sha256', tgPreviewKey).update(body).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Partial<TgPreviewPayload>;
+    if (
+      typeof parsed.messageId !== 'number' ||
+      !Number.isInteger(parsed.messageId) ||
+      parsed.messageId <= 0 ||
+      typeof parsed.exp !== 'number' ||
+      !Number.isFinite(parsed.exp) ||
+      parsed.exp <= nowSec
+    ) {
+      return null;
+    }
+    return { messageId: parsed.messageId, exp: parsed.exp };
   } catch {
     return null;
   }

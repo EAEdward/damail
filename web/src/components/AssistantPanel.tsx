@@ -4,8 +4,6 @@ import {
   DeleteOutlined,
   DownOutlined,
   EditOutlined,
-  FullscreenExitOutlined,
-  FullscreenOutlined,
   MailOutlined,
   PlusOutlined,
   RobotOutlined,
@@ -19,6 +17,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api, type AiEffort, type AiProvider, type Thread } from '../api';
 import { t } from '../i18n';
+import { useIsMobile } from '../lib/responsive';
 import type { AssistantProps } from './Assistant';
 import {
   AnswerActions,
@@ -70,10 +69,11 @@ function groupOf(updatedAt: string) {
 
 const threadUrl = (threadId: string) => `/mail?view=all&thread=${encodeURIComponent(threadId)}`;
 
-export default function AssistantPanel({ open, expanded, username, onClose, onExpand }: AssistantProps) {
+export default function AssistantPanel({ username }: AssistantProps) {
   const { message, modal } = App.useApp();
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const mobile = useIsMobile();
   const { activeId, messages: msgs, busy, loading: loadingConv, send: sendMessage, stop, switchTo } = useAssistantChat();
   const [input, setInput] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -81,7 +81,7 @@ export default function AssistantPanel({ open, expanded, username, onClose, onEx
   // 对话框里临时选的模型和思考强度，记在本地，下次打开沿用
   const [pick, setPick] = useState(() => readLocal(MODEL_KEY) ?? '');
   const [effort, setEffort] = useState(() => readLocal(EFFORT_KEY) ?? '');
-  const modelOptions = useQuery({ queryKey: ['assistant-models'], queryFn: () => api<ModelOptions>('/api/admin/assistant/models'), enabled: open });
+  const modelOptions = useQuery({ queryKey: ['assistant-models'], queryFn: () => api<ModelOptions>('/api/admin/assistant/models') });
   const opts = modelOptions.data;
   const [pickChannel, pickModel] = pick.split(SEP);
   const picked = pick ? opts?.channels.find((c) => c.id === pickChannel && c.models.includes(pickModel ?? '')) : undefined;
@@ -93,16 +93,16 @@ export default function AssistantPanel({ open, expanded, username, onClose, onEx
     set(value);
     writeLocal(key, value || null);
   };
-  const list = useQuery({ queryKey: LIST_KEY, queryFn: () => api<{ items: ConversationSummary[] }>('/api/admin/assistant/conversations'), enabled: open });
+  const list = useQuery({ queryKey: LIST_KEY, queryFn: () => api<{ items: ConversationSummary[] }>('/api/admin/assistant/conversations') });
 
-  // 当前邮件：邮件页打开了某个会话时，提问默认附带它；可以去掉，换一封邮件后重新附带
+  // 当前邮件：从邮件页或带 thread 参数进入时，提问默认附带它；可以去掉，换一封邮件后重新附带
   const location = useLocation();
   const [params] = useSearchParams();
-  const threadId = location.pathname === '/mail' ? params.get('thread') : null;
+  const threadId = location.pathname === '/mail' || location.pathname === '/assistant' ? params.get('thread') : null;
   const thread = useQuery({
     queryKey: ['thread', threadId],
     queryFn: () => api<Thread>(`/api/v1/threads/${encodeURIComponent(threadId!)}`),
-    enabled: open && !!threadId,
+    enabled: !!threadId,
   });
   const [detached, setDetached] = useState<string | null>(null);
   const threadSubject = thread.data ? thread.data.subject || t.assistant.noSubject : null;
@@ -317,9 +317,9 @@ export default function AssistantPanel({ open, expanded, username, onClose, onEx
   );
 
   return (
-    <aside className={`assistant-dock ${expanded ? 'expanded' : 'floating'}`} style={{ display: open ? undefined : 'none' }} aria-label={t.assistant.title}>
-      {expanded && (
-        // 展开：左侧会话列表放在浅灰底上，和菜单面板一个样式
+    <div className={`assistant-page${mobile ? ' is-mobile' : ''}`} aria-label={t.assistant.title}>
+      {!mobile && (
+        // 桌面端：左侧会话列表独立成栏，风格与邮件侧栏一致
         <nav className="assistant-nav" aria-label={t.assistant.conversations}>
           <Flex align="center" style={{ height: 56, padding: '0 10px', flex: 'none' }}>
             <span className="app-nav-title">{t.assistant.title}</span>
@@ -339,36 +339,34 @@ export default function AssistantPanel({ open, expanded, username, onClose, onEx
       )}
       <section className="assistant-main">
         <header className="assistant-head">
-          {expanded ? (
+          {mobile ? (
+            <>
+              {/* 移动端：顶栏点标题切换历史会话 */}
+              <Popover
+                open={historyOpen}
+                onOpenChange={setHistoryOpen}
+                trigger="click"
+                placement="bottomLeft"
+                arrow={false}
+                content={<div className="assistant-history">{conversationList('assistant-convs')}</div>}
+              >
+                <button type="button" className="assistant-title" aria-label={t.assistant.switchConversation} aria-expanded={historyOpen}>
+                  <span className="assistant-logo">
+                    <RobotOutlined />
+                  </span>
+                  <span className="assistant-title-text">{activeTitle ?? t.assistant.newChat}</span>
+                  <DownOutlined className="assistant-title-caret" />
+                </button>
+              </Popover>
+              <Flex gap={2} style={{ flex: 'none' }}>
+                {iconButton(t.assistant.newChat, <PlusOutlined />, newChat, !canStartNew)}
+              </Flex>
+            </>
+          ) : (
             <Typography.Text strong ellipsis className="assistant-head-title">
               {activeTitle ?? t.assistant.newChat}
             </Typography.Text>
-          ) : (
-            // 浮动卡片：点标题切换历史会话
-            <Popover
-              open={historyOpen}
-              onOpenChange={setHistoryOpen}
-              trigger="click"
-              placement="bottomLeft"
-              arrow={false}
-              content={<div className="assistant-history">{conversationList('assistant-convs')}</div>}
-            >
-              <button type="button" className="assistant-title" aria-label={t.assistant.switchConversation} aria-expanded={historyOpen}>
-                <span className="assistant-logo">
-                  <RobotOutlined />
-                </span>
-                <span className="assistant-title-text">{activeTitle ?? t.assistant.newChat}</span>
-                <DownOutlined className="assistant-title-caret" />
-              </button>
-            </Popover>
           )}
-          <Flex gap={2} style={{ flex: 'none' }}>
-            {!expanded && iconButton(t.assistant.newChat, <PlusOutlined />, newChat, !canStartNew)}
-            {expanded
-              ? iconButton(t.assistant.collapse, <FullscreenExitOutlined />, () => onExpand(false))
-              : iconButton(t.assistant.expand, <FullscreenOutlined />, () => onExpand(true))}
-            {iconButton(t.assistant.close, <CloseOutlined />, onClose)}
-          </Flex>
         </header>
         {loadingConv ? (
           <Flex flex={1} align="center" justify="center">
@@ -383,7 +381,7 @@ export default function AssistantPanel({ open, expanded, username, onClose, onEx
             items={items}
             autoScroll
             style={{ flex: 1, minHeight: 0 }}
-            styles={{ scroll: { padding: expanded ? `20px max(20px, calc((100% - ${READ_WIDTH}px) / 2))` : '12px 14px', boxSizing: 'border-box' } }}
+            styles={{ scroll: { padding: mobile ? '12px 14px' : `20px max(20px, calc((100% - ${READ_WIDTH}px) / 2))`, boxSizing: 'border-box' } }}
             role={{
               user: {
                 placement: 'end',
@@ -395,7 +393,7 @@ export default function AssistantPanel({ open, expanded, username, onClose, onEx
             }}
           />
         )}
-        <div className="assistant-composer" style={expanded ? { width: '100%', maxWidth: READ_WIDTH + 40, marginInline: 'auto' } : undefined}>
+        <div className="assistant-composer" style={mobile ? undefined : { width: '100%', maxWidth: READ_WIDTH + 40, marginInline: 'auto' }}>
           {/* 输入 / 弹出快捷指令，选中后把对应问题填进输入框 */}
           <Suggestion
             items={suggestions().map((s) => ({ value: s.key, icon: s.icon, label: s.title, extra: s.prompt }))}
@@ -481,6 +479,6 @@ export default function AssistantPanel({ open, expanded, username, onClose, onEx
           </Suggestion>
         </div>
       </section>
-    </aside>
+    </div>
   );
 }

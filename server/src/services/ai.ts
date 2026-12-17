@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { eq } from 'drizzle-orm';
+import { htmlToText } from 'html-to-text';
 import OpenAI from 'openai';
 import { z } from 'zod';
 import { db } from '../db/index.js';
@@ -359,7 +360,7 @@ const PhishingSchema = z.object({
   reasons: z.array(z.string()),
 });
 
-type InsightOutput = z.infer<typeof InsightSchema> & { labels?: string[]; phishing?: z.infer<typeof PhishingSchema> | null };
+type InsightOutput = z.infer<typeof InsightSchema> & { labels?: string[]; phishing?: z.infer<typeof PhishingSchema> | null; digest?: string | null };
 
 /** 分析邮件时一起判断的标签（用户的标签列表）；提示词里用 L<id> 指代，避免名字里的特殊字符 */
 export type PromptLabel = { id: number; name: string; description: string };
@@ -405,6 +406,8 @@ export function describeEmail(m: Message, accountEmail: string, securityFacts?: 
     rawBody.length > MAX_BODY_CHARS ? `${truncateCodePoints(rawBody, MAX_BODY_CHARS)}\n…（正文过长，后续内容省略）` : rawBody,
   );
   const files = m.attachments.filter((a) => !a.inline).map((a) => neutralizePromptTags(a.filename ?? '未命名'));
+  const visibleRecipients = new Set([...m.to, ...m.cc].map((a) => a.address?.trim().toLowerCase()).filter(Boolean));
+  const extraDelivered = (m.listInfo?.deliveredTo ?? []).filter((a) => !visibleRecipients.has(a.toLowerCase()));
   return [
     // 可信的系统安全事实放在攻击者可控的邮件头和正文之前
     ...(securityFacts ? ['<security_facts>', neutralizePromptTags(securityFacts), '</security_facts>', ''] : []),
@@ -412,6 +415,7 @@ export function describeEmail(m: Message, accountEmail: string, securityFacts?: 
     `发件人：${neutralizePromptTags(fmt({ name: m.fromName ?? undefined, address: m.fromAddress ?? undefined }))}`,
     `收件人：${neutralizePromptTags(m.to.map(fmt).join(', '))}`,
     ...(m.cc.length ? [`抄送：${neutralizePromptTags(m.cc.map(fmt).join(', '))}`] : []),
+    ...(extraDelivered.length ? [`投递别名：${extraDelivered.map(neutralizePromptTags).join(', ')}`] : []),
     `日期：${m.date.toISOString()}`,
     `主题：${neutralizePromptTags(m.subject)}`,
     ...(files.length ? [`附件：${files.join('、')}`] : []),
@@ -423,6 +427,7 @@ export function describeEmail(m: Message, accountEmail: string, securityFacts?: 
 }
 
 function toInsight(o: InsightOutput, model: string): Insight {
+  const digest = typeof o.digest === 'string' ? truncateCodePoints(cleanEmailBodyText(o.digest), 3000) : '';
   return {
     category: o.category,
     priority: o.priority,
@@ -435,6 +440,7 @@ function toInsight(o: InsightOutput, model: string): Insight {
       dueDate: o.due_date && /^\d{4}-\d{2}-\d{2}$/.test(o.due_date) ? o.due_date : null,
       trackingNumbers: o.tracking_numbers,
       actionItems: o.action_items.slice(0, 5),
+      ...(digest ? { digest } : {}),
     },
     phishing: o.phishing
       ? {
@@ -540,23 +546,32 @@ function mapAnthropicError(err: unknown): never {
   throw err;
 }
 
-async function classifyWithAnthropic(c: AiConfig, content: string, purpose: AiPurpose, labels: PromptLabel[], phishing: boolean): Promise<InsightOutput> {
+async function classifyWithAnthropic(
+  c: AiConfig,
+  content: string,
+  purpose: AiPurpose,
+  labels: PromptLabel[],
+  phishing: boolean,
+  withDigest = false,
+): Promise<InsightOutput> {
   // 有标签时输出多一个 labels 字段，取值限定为现有标签的编号；要判断钓鱼时再多一个 phishing 字段
   const keys = labels.map((l) => labelKey(l.id));
   const withLabels = keys.length ? InsightSchema.extend({ labels: z.array(z.enum(keys as [string, ...string[]])) }) : InsightSchema;
-  const schema = phishing ? withLabels.extend({ phishing: PhishingSchema }) : withLabels;
+  const withPhishing = phishing ? withLabels.extend({ phishing: PhishingSchema }) : withLabels;
+  const schema = withDigest ? withPhishing.extend({ digest: z.string() }) : withPhishing;
   return trackAi(c, purpose, async (usage) => {
     const client = anthropicClient(c, { session: purpose });
     let res;
     try {
       res = await client.beta.messages.parse({
         model: c.model,
-        max_tokens: 4096,
+        max_tokens: withDigest ? 6144 : 4096,
         ...fallbackParams(c),
         system: [
           { type: 'text', text: classifySystem(), cache_control: { type: 'ephemeral' } },
           ...(labels.length ? [{ type: 'text' as const, text: labelsSystem(labels), cache_control: { type: 'ephemeral' as const } }] : []),
           ...(phishing ? [{ type: 'text' as const, text: prompt('security.classify'), cache_control: { type: 'ephemeral' as const } }] : []),
+          ...(withDigest ? [{ type: 'text' as const, text: digestSystem(), cache_control: { type: 'ephemeral' as const } }] : []),
         ],
         messages: [{ role: 'user', content }],
         output_config: { effort: c.effort, format: betaZodOutputFormat(schema) },
@@ -646,6 +661,7 @@ const JSON_SHAPE = `只输出一个 JSON 对象，不要其他文字，字段如
  "tracking_numbers": [], "action_items": []}`;
 const JSON_LABELS = `\n另外加一个字段 "labels": []（标签编号数组，没有符合的就是空数组）。`;
 const JSON_PHISHING = `\n另外加一个字段 "phishing": {"verdict": "safe|suspicious|dangerous", "score": 0, "reasons": []}。`;
+const JSON_DIGEST = `\n另外加一个字段 "digest": "..."（长邮件不失精度压缩正文，纯文本分段或 • 条目，不含 Markdown，约 2000 字以内）。`;
 
 const LenientInsight = InsightSchema.extend({
   summary: z.string().catch(''),
@@ -657,23 +673,44 @@ const LenientInsight = InsightSchema.extend({
   action_items: z.array(z.string()).catch([]),
   labels: z.array(z.coerce.string()).catch([]),
   phishing: PhishingSchema.extend({ score: z.coerce.number().catch(0), reasons: z.array(z.coerce.string()).catch([]) }).nullable().catch(null),
+  digest: z.string().nullable().catch(null),
 });
 
-async function classifyWithOpenAI(c: AiConfig, content: string, purpose: AiPurpose, labels: PromptLabel[], phishing: boolean): Promise<InsightOutput> {
+function parseInsightJson(raw: string): unknown {
+  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const first = cleaned.indexOf('{');
+    const last = cleaned.lastIndexOf('}');
+    if (first >= 0 && last > first) {
+      try {
+        return JSON.parse(cleaned.slice(first, last + 1));
+      } catch {
+        // fall through
+      }
+    }
+    throw new AiError(t().ai.errors.notJson(raw.slice(0, 120)));
+  }
+}
+
+async function classifyWithOpenAI(
+  c: AiConfig,
+  content: string,
+  purpose: AiPurpose,
+  labels: PromptLabel[],
+  phishing: boolean,
+  withDigest = false,
+): Promise<InsightOutput> {
   const system = [
     classifySystem(),
     ...(labels.length ? [labelsSystem(labels)] : []),
     ...(phishing ? [prompt('security.classify')] : []),
-    `${JSON_SHAPE}${labels.length ? JSON_LABELS : ''}${phishing ? JSON_PHISHING : ''}`,
+    ...(withDigest ? [digestSystem()] : []),
+    `${JSON_SHAPE}${labels.length ? JSON_LABELS : ''}${phishing ? JSON_PHISHING : ''}${withDigest ? JSON_DIGEST : ''}`,
   ].join('\n\n');
   const raw = await openaiText(c, system, content, true, purpose);
-  const json = raw.replace(/^```(?:json)?\s*|\s*```$/g, '');
-  let data: unknown;
-  try {
-    data = JSON.parse(json);
-  } catch {
-    throw new AiError(t().ai.errors.notJson(raw.slice(0, 120)));
-  }
+  const data = parseInsightJson(raw);
   const parsed = LenientInsight.safeParse(data);
   if (!parsed.success) throw new AiError(t().ai.errors.badShape(parsed.error.issues[0]?.message));
   return parsed.data;
@@ -681,22 +718,25 @@ async function classifyWithOpenAI(c: AiConfig, content: string, purpose: AiPurpo
 
 /**
  * 分析一封邮件：分类、摘要、抽取信息，并从用户的标签里挑出符合的（labelIds）。
- * securityFacts：安全检测选了 AI 时传入（认证结果、真实链接域名等），模型同时给出钓鱼判断
+ * securityFacts：安全检测选了 AI 时传入（认证结果、真实链接域名等），模型同时给出钓鱼判断；
+ * includeDigest：仅在存在已启用 Telegram 渠道且非历史补分析时开启，长邮件顺手产出一份压缩正文（digest）
  */
 export async function classifyMessage(
   m: Message,
   config?: AiConfig,
   labels: PromptLabel[] = [],
-  opts: { securityFacts?: string | null } = {},
+  opts: { securityFacts?: string | null; includeDigest?: boolean } = {},
 ): Promise<{ insight: Insight; labelIds: number[] }> {
   const c = config ?? (await getAiConfig());
   const account = await db.query.accounts.findFirst({ where: eq(accounts.id, m.accountId) });
   const facts = opts.securityFacts ?? null;
-  const content = describeEmail(m, account?.email ?? '', facts);
+  const withDigest = Boolean(opts.includeDigest) && needsLongEmailDigest(m);
+  const prepared: Message = m.textBody?.trim() ? m : { ...m, textBody: extractCleanMessageBody(m) };
+  const content = describeEmail(prepared, account?.email ?? '', facts);
   const out =
     c.provider === 'anthropic'
-      ? await classifyWithAnthropic(c, content, 'classify', labels, !!facts)
-      : await classifyWithOpenAI(c, content, 'classify', labels, !!facts);
+      ? await classifyWithAnthropic(c, content, 'classify', labels, !!facts, withDigest)
+      : await classifyWithOpenAI(c, content, 'classify', labels, !!facts, withDigest);
   return { insight: toInsight(out, c.model), labelIds: labelIdsOf(out, labels) };
 }
 
@@ -741,6 +781,65 @@ export async function draftReplyBody(m: Message, instruction: string): Promise<s
     account?.displayName ? `\n署名：${account.displayName}` : ''
   }`;
   return generateText(prompt('reply'), user, { purpose: 'reply' });
+}
+
+/** 清理邮件正文中的零宽字符、冗余空格与连续空行，做无损紧凑化 */
+export function cleanEmailBodyText(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u200B-\u200F\uFEFF\u034F\u00AD]/g, '')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]{2,}/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** 提取邮件的可读正文（优先 textBody，其次转换 htmlBody，最后兜底 snippet） */
+export function extractCleanMessageBody(m: Pick<Message, 'textBody' | 'htmlBody' | 'snippet'>): string {
+  let raw = m.textBody?.trim() ? m.textBody : '';
+  if (!raw && m.htmlBody) {
+    raw = htmlToText(m.htmlBody, { wordwrap: false, selectors: [{ selector: 'img', format: 'skip' }] });
+  }
+  if (!raw) raw = m.snippet || '';
+  return cleanEmailBodyText(raw);
+}
+
+export const LONG_EMAIL_DIGEST_THRESHOLD = 2400;
+
+/** 判断邮件正文清洗并 HTML 转义后是否超出 Telegram 无损预算，需要附带长邮件精炼摘要 */
+export function needsLongEmailDigest(m: Pick<Message, 'textBody' | 'htmlBody' | 'snippet'>): boolean {
+  const cleaned = extractCleanMessageBody(m);
+  if (!cleaned) return false;
+  const escapedLen = cleaned.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').length;
+  return escapedLen > LONG_EMAIL_DIGEST_THRESHOLD;
+}
+
+function digestSystem(budget = 2000) {
+  return [
+    `另外，因为这封邮件正文较长，请额外输出 digest 字段用于 Telegram 推送：在约 ${budget} 个字符预算内对正文做不失精度的压缩，不要过度浓缩成一两句空泛总结。`,
+    'digest 必须原样保留关键事实：验证码、精确数字、金额与币种、日期/时间/时区/截止日期、订单/发票/快递单号、账号/域名/服务名、核心操作链接（去掉明显冗长的追踪参数即可）、明确问题与待办事项。',
+    '只剔除寒暄敬语、签名档、法律免责/退订页脚、重复引用的历史回复和营销套话；使用纯净分段或 • 条目，不要用 Markdown 语法（如 **、#、代码块）；保留邮件主要语言（若中英混杂可用简洁中文整理）。',
+  ].join('\n');
+}
+
+/** 当长邮件超出 Telegram 字数上限时，调用既有 AI 做不失精度的信息压缩 */
+export async function compressEmailForTelegram(m: Message, accountEmail: string, targetChars: number): Promise<string | null> {
+  const c = await getAiConfig();
+  if (!c.enabled) return null;
+  const budget = Math.max(600, Math.min(2600, Math.floor(targetChars)));
+  const prepared: Message = m.textBody?.trim() ? m : { ...m, textBody: extractCleanMessageBody(m) };
+  const system = [
+    `你正在把一封较长的邮件压缩后推送到 Telegram，字数预算约为 ${budget} 个字符。`,
+    '请充分利用这档字数空间对邮件正文做不失精度的压缩，不要过度浓缩成一两句空泛总结。',
+    '必须原样保留所有关键事实：验证码、精确数字、金额与币种、日期/时间/时区/截止日期、订单/发票/快递单号、账号/域名/服务名称、关键操作链接（去掉明显冗长的追踪参数即可）、发件人核心诉求、明确问题与待办事项。',
+    '只剔除噪音：寒暄敬语、签名档、法律免责/退订页脚、重复引用的历史回复串和空洞营销套话。',
+    '输出纯净可读的分段或条目（可用 • 列表），不要使用 Markdown 语法（如 **、# 或代码块），保留邮件主要语言（若中英混杂可用简洁中文整理）；只输出压缩后的正文内容本身，不要任何前缀解释。',
+  ].join('\n');
+  const out = await generateText(system, describeEmail(prepared, accountEmail), { purpose: 'classify', maxTokens: 2048, config: c });
+  const cleaned = cleanEmailBodyText(out);
+  return cleaned || null;
 }
 
 /** 用一封虚构邮件测试配置是否可用 */

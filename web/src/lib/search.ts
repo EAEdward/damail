@@ -476,5 +476,12 @@ export const labelOfQuery = (q: string | null) => {
   return m ? (m[1] ?? m[2]!) : null;
 };
 
+/** 收件人 / 别名筛选用的搜索语句 */
+export const toQuery = (email: string) => (/\s/.test(email) ? `to:"${email}"` : `to:${email}`);
+export const toOfQuery = (q: string | null) => {
+  const m = q?.trim().match(/^(?:to|收件人):(?:"([^"]+)"|(\S+))$/i);
+  return m ? (m[1] ?? m[2]!) : null;
+};
+
 /** 需要回复：收件箱里 AI 判断要回、自己还没回的 */
 export const NEEDS_REPLY_Q = 'is:needs-reply -is:answered';

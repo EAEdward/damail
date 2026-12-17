@@ -100,17 +100,23 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
       </section>
       <main className="auth-main">
         <LangSwitch className="auth-lang" />
-        <AuthForm
-          auth={auth}
-          mode={mode}
-          logo={
-            <div className="auth-compact-logo">
-              <LogoMark />
-              DaMail
-            </div>
-          }
-        />
-        <div className="auth-main-foot">{t.auth.selfHosted}</div>
+        <div className="auth-ticket">
+          <AuthForm
+            auth={auth}
+            mode={mode}
+            logo={
+              <div className="auth-compact-logo">
+                <LogoMark />
+                DaMail
+              </div>
+            }
+          />
+          <div className="auth-ticket-perf" aria-hidden="true" />
+          <div className="auth-ticket-foot">
+            <div className="auth-main-foot">{t.auth.selfHosted}</div>
+            <span className="auth-barcode" aria-hidden="true" />
+          </div>
+        </div>
       </main>
     </div>
   );

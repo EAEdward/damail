@@ -12,6 +12,7 @@ import { automationAdminRoutes, channelListRoutes, rulesRoutes } from './api/aut
 import { labelAdminRoutes } from './api/labels.js';
 import { analyticsRoutes, reportsAdminRoutes, reportsRoutes } from './api/reports.js';
 import { securityAdminRoutes } from './api/security-admin.js';
+import { telegramPreviewRoutes } from './api/telegram.js';
 import { assistantRoutes } from './api/assistant.js';
 import { oauthAdminRoutes, oauthRoutes } from './api/oauth.js';
 import { v1Routes } from './api/v1.js';
@@ -54,7 +55,9 @@ export function createApp() {
   app.use('*', localeMiddleware);
   app.use('*', requestBodyLimits());
   app.use('/api/*', logger());
-  app.use('*', secureHeaders({ crossOriginEmbedderPolicy: false, contentSecurityPolicy: undefined }));
+  const defaultSecureHeaders = secureHeaders({ crossOriginEmbedderPolicy: false, contentSecurityPolicy: undefined });
+  const tgSecureHeaders = secureHeaders({ crossOriginEmbedderPolicy: false, contentSecurityPolicy: undefined, xFrameOptions: false });
+  app.use('*', (c, next) => (c.req.path.startsWith('/api/tg/') ? tgSecureHeaders(c, next) : defaultSecureHeaders(c, next)));
 
   // 审计：开放接口每次调用都记录，网页后台记录写操作（规则见 lib/audit.ts）
   app.use('/api/*', auditRequests('api'));
@@ -76,6 +79,7 @@ export function createApp() {
   app.route('/api/v1/rules', rulesRoutes);
   app.route('/api/v1/channels', channelListRoutes);
   app.route('/api/v1', v1Routes);
+  app.route('/api/tg', telegramPreviewRoutes);
   app.route('/mcp', mcpRoutes);
   // MCP OAuth：受保护资源 / 授权服务器元数据、协议端点和登录同意页（未启用时全部 404）
   app.route('/', mcpOAuthRoutes);

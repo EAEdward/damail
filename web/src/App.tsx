@@ -5,9 +5,11 @@ import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { api, type CurrentUser } from './api';
 import { getLocale, isLocale, setLocale } from './i18n';
 import { AppLayout } from './components/AppLayout';
+import { Assistant } from './components/Assistant';
 import { AuthPage } from './pages/AuthPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { MailPage } from './pages/MailPage';
+import { MobileHubPage } from './pages/MobileHubPage';
 import { OAuthResultPage } from './pages/OAuthResultPage';
 import { OutboxPage } from './pages/OutboxPage';
 import { OverviewPage } from './pages/OverviewPage';
@@ -73,12 +75,14 @@ export function App() {
       <Route element={<AppLayout username={status.data.user.username} />}>
         <Route path="/" element={<OverviewPage username={status.data.user.username} />} />
         <Route path="/mail" element={<MailPage />} />
+        <Route path="/assistant" element={<Assistant username={status.data.user.username} />} />
         <Route path="/outbox" element={<OutboxPage />} />
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/subscriptions" element={<SubscriptionsPage />} />
         <Route path="/contacts" element={<ContactsPage />} />
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/reports/:id" element={<ReportsPage />} />
+        <Route path="/manage" element={<MobileHubPage username={status.data.user.username} />} />
         <Route path="/settings/appearance" element={<AppearancePage />} />
         <Route path="/settings/language" element={<LanguagePage />} />
         <Route path="/settings/accounts" element={<AccountsPage />} />

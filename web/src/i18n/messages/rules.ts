@@ -1,7 +1,7 @@
 const zh = {
   fields: {
     from: '发件人',
-    to: '收件人 / 抄送',
+    to: '收件人 / 别名',
     subject: '主题',
     body: '正文',
     any: '任意位置',
@@ -20,6 +20,7 @@ const zh = {
     star: '加星标',
     archive: '归档',
     move: '移动到文件夹',
+    add_label: '打标签',
     junk: '标为垃圾邮件',
     trash: '删除到废纸篓',
     ai_reply: 'AI 起草回复（待审批）',
@@ -36,6 +37,7 @@ const zh = {
   when: (conds: string[], all: boolean) => `当${conds.join(all ? ' 且 ' : ' 或 ')}`,
   deletedChannel: '已删除的渠道',
   notifyTo: (name: string) => `推送到「${name}」`,
+  addLabelAction: (name: string) => `打标签「${name}」`,
   title: '收信规则',
   desc: '新邮件进入收件箱时，按顺序逐条匹配并执行动作。只对规则创建之后收到的邮件生效。',
   create: '新建规则',
@@ -90,7 +92,7 @@ const zh = {
 const en: typeof zh = {
   fields: {
     from: 'From',
-    to: 'To / Cc',
+    to: 'To / Cc / Alias',
     subject: 'Subject',
     body: 'Body',
     any: 'Anywhere',
@@ -109,6 +111,7 @@ const en: typeof zh = {
     star: 'Star',
     archive: 'Archive',
     move: 'Move to folder',
+    add_label: 'Add label',
     junk: 'Mark as junk',
     trash: 'Move to trash',
     ai_reply: 'AI reply draft (needs approval)',
@@ -125,6 +128,7 @@ const en: typeof zh = {
   when: (conds: string[], all: boolean) => `When ${conds.join(all ? ' and ' : ' or ')}`,
   deletedChannel: 'Deleted channel',
   notifyTo: (name: string) => `Notify "${name}"`,
+  addLabelAction: (name: string) => `Add label "${name}"`,
   title: 'Inbox rules',
   desc: 'When new mail reaches the inbox, rules are checked in order and their actions run. Rules only apply to mail received after they are created.',
   create: 'New rule',

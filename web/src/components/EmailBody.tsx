@@ -39,12 +39,17 @@ function buildSrcDoc(message: MessageDetail, allowRemote: boolean) {
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <base target="_blank">
 <style>
+  html{box-sizing:border-box}
+  *,*::before,*::after{box-sizing:inherit}
   html,body{margin:0;padding:0;background:#fff}
+  html{overflow-y:hidden}
   body{padding:16px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#1f1f1f;word-break:break-word;overflow-wrap:anywhere}
   img{max-width:100%;height:auto}
   table{max-width:100%}
+  pre{max-width:100%;overflow-x:auto}
   blockquote{margin:0 0 0 8px;padding-left:12px;border-left:3px solid #ddd;color:#555}
   a{color:#1677ff}
+  @media (max-width: 520px){body{padding:10px 8px}}
 </style></head><body>${clean}</body></html>`;
 }
 
@@ -72,13 +77,43 @@ export function EmailBody({ message }: { message: MessageDetail }) {
 
   // allow-same-origin 让父页面能读取高度、监听链接点击并携带登录态加载内嵌图片；不开 allow-scripts，邮件内容无法执行任何脚本
   const onLoad = () => {
-    const doc = frameRef.current?.contentDocument;
-    if (!doc) return;
-    const measure = () => setHeight(Math.max(60, doc.documentElement.scrollHeight));
-    measure();
+    const frame = frameRef.current;
+    const doc = frame?.contentDocument;
+    if (!frame || !doc) return;
+    let lastFrameWidth = -1;
+    let lastScrollWidth = -1;
+    let lastScrollHeight = -1;
+    const fitAndMeasure = () => {
+      const frameWidth = frame.clientWidth;
+      if (frameWidth <= 0) return;
+      if (frameWidth === lastFrameWidth && doc.body.scrollWidth === lastScrollWidth && doc.body.scrollHeight === lastScrollHeight) {
+        return;
+      }
+      doc.body.style.transform = '';
+      doc.body.style.transformOrigin = '';
+      doc.body.style.width = '';
+      doc.documentElement.style.overflowX = '';
+      const contentWidth = Math.max(doc.documentElement.scrollWidth, doc.body.scrollWidth);
+      if (contentWidth > frameWidth + 8) {
+        // 固定宽度 HTML 邮件（如 600px 营销排版）在手机上等比缩放到视口宽度
+        const scale = Math.max(0.45, frameWidth / contentWidth);
+        doc.body.style.transformOrigin = 'top left';
+        doc.body.style.transform = `scale(${scale})`;
+        doc.body.style.width = `${Math.ceil(contentWidth)}px`;
+        doc.documentElement.style.overflowX = contentWidth * scale > frameWidth + 2 ? 'auto' : 'hidden';
+        setHeight(Math.max(60, Math.ceil(doc.body.scrollHeight * scale) + 4));
+      } else {
+        setHeight(Math.max(60, doc.documentElement.scrollHeight));
+      }
+      lastFrameWidth = frame.clientWidth;
+      lastScrollWidth = doc.body.scrollWidth;
+      lastScrollHeight = doc.body.scrollHeight;
+    };
+    fitAndMeasure();
     roRef.current?.disconnect();
-    roRef.current = new ResizeObserver(measure);
+    roRef.current = new ResizeObserver(fitAndMeasure);
     roRef.current.observe(doc.body);
+    roRef.current.observe(frame);
 
     clickCleanupRef.current?.();
     const renderHighlightedUrl = (href: string) => {

@@ -42,6 +42,7 @@ const ACTIONS: { value: string; color?: string }[] = [
   { value: 'star', color: 'gold' },
   { value: 'archive' },
   { value: 'move' },
+  { value: 'add_label', color: 'cyan' },
   { value: 'junk', color: 'orange' },
   { value: 'trash', color: 'red' },
   { value: 'ai_reply', color: 'purple' },
@@ -117,6 +118,7 @@ export function RulesPage() {
 
   const describeAction = (a: RuleAction) => {
     if (a.type === 'notify') return t.rules.notifyTo(channelName(a.channelId));
+    if (a.type === 'add_label') return t.rules.addLabelAction(labelName(String(a.labelId)) ?? t.rules.deletedLabel);
     return t.rules.actions[a.type] ?? a.type;
   };
 
@@ -445,12 +447,30 @@ function RuleEditor({ rule, channels, onSaved }: { rule: Rule | null; channels: 
                           <Select placeholder={t.rules.pickFolder} options={folderOptions} showSearch={{ optionFilterProp: 'label' }} />
                         </Form.Item>
                       )}
+                      {a.type === 'add_label' && (
+                        <Form.Item
+                          name={[field.name, 'labelId']}
+                          style={{ flex: 1, minWidth: 200, marginBottom: 8 }}
+                          rules={[{ required: true, message: t.rules.labelRequired }]}
+                        >
+                          <Select
+                            placeholder={t.rules.pickLabel}
+                            options={(labels.data ?? []).map((l) => ({ value: l.id, label: nameOf(l) }))}
+                            showSearch={{ optionFilterProp: 'label' }}
+                            notFoundContent={
+                              <Button type="link" size="small" onClick={() => navigate('/ai/labels')}>
+                                {t.rules.noLabels}
+                              </Button>
+                            }
+                          />
+                        </Form.Item>
+                      )}
                       {a.type === 'ai_reply' && (
                         <Form.Item name={[field.name, 'instruction']} style={{ flex: 1, minWidth: 240, marginBottom: 8 }} extra={t.rules.aiReplyExtra}>
                           <Input.TextArea autoSize={{ minRows: 1, maxRows: 4 }} placeholder={t.rules.aiReplyPlaceholder} />
                         </Form.Item>
                       )}
-                      {!['notify', 'move', 'ai_reply'].includes(a.type) && <div style={{ flex: 1 }} />}
+                      {!['notify', 'move', 'add_label', 'ai_reply'].includes(a.type) && <div style={{ flex: 1 }} />}
                       <Button type="text" icon={<MinusCircleOutlined />} disabled={fields.length === 1} onClick={() => remove(field.name)} />
                     </Flex>
                   );

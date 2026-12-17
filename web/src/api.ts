@@ -459,7 +459,7 @@ export type DraftSummary = Pick<
 > & { accountEmail: string; snippet: string; attachmentCount: number };
 
 export type RuleCondition = { field: string; op: string; value?: string | boolean };
-export type RuleAction = { type: string; folderId?: number; channelId?: number; instruction?: string };
+export type RuleAction = { type: string; folderId?: number; labelId?: number; channelId?: number; instruction?: string };
 export type Rule = {
   id: number;
   name: string;

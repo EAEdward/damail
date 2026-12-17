@@ -1,0 +1,1278 @@
+/*
+ * DaMail · 彩漫印刷风 (Comic Print UI)
+ * 暖米纸底 (#f7f0dd) + 近白分格 (#fffdf7) + 2.5px 漫画墨线 + CMYK 60/30/10 点缀 + 硬边阴影（无模糊投影 / 无玻璃拟态）
+ */
+
+:root {
+  --canvas: #f7f0dd;
+  --paper: #fffdf7;
+  --paper-alt: #faf4e4;
+  --paper-ticket: #fffefa;
+  --ink: #1a1a1a;
+  --muted: #6b6350;
+
+  /* 浅色变体（30% 辅助面） */
+  --cyan-l: #d6ecfa;
+  --magenta-l: #ffe0e9;
+  --yellow-l: #fff3c4;
+  --orange-l: #ffe6d5;
+
+  /* CMYK 原色（10% 强调） */
+  --cyan: #1f6fb2;
+  --magenta: #d92b5c;
+  --yellow: #f5c518;
+  --orange: #f67c39;
+
+  /* 网点与线条 */
+  --dot: #d9c9a3;
+  --stroke: #1a1a1a;
+  --shadow-color: #1a1a1a;
+  --hair: #e6dcc4;
+  --perforation: #c0bba8;
+
+  /* 字体三分工 */
+  --f-display: 'Archivo Black', 'Arial Black', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --f-sans: Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --f-mono: 'SFMono-Regular', Consolas, ui-monospace, Menlo, monospace;
+
+  /* 三档圆角 */
+  --r-panel: calc(4px * var(--mh-r, 1));
+  --r-bubble: calc(18px * var(--mh-r, 1));
+  --r-ticket: calc(17px * var(--mh-r, 1));
+
+  /* 三层印刷硬阴影（无 blur） */
+  --shadow-sm: 2px 2px 0 var(--shadow-color);
+  --shadow: 4px 4px 0 var(--shadow-color), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-lg: 6px 6px 0 var(--shadow-color), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  /* 缓动曲线 */
+  --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --cmyk-bar: linear-gradient(90deg, var(--cyan) 0 25%, var(--magenta) 25% 50%, var(--yellow) 50% 75%, var(--orange) 75% 100%);
+
+  /* 覆盖旧导航配色变量为漫画纸墨 */
+  --mh-nav-text: #4a4438;
+  --mh-nav-text-strong: #1a1a1a;
+  --mh-nav-icon: #6b6350;
+  --mh-nav-hover: #f2ead4;
+  --mh-nav-active: #fff3c4;
+  --mh-nav-active-shadow: 2px 2px 0 #1a1a1a;
+  --mh-sep: #e6dcc4;
+}
+
+:root[data-theme='dark'] {
+  --canvas: #151310;
+  --paper: #201d18;
+  --paper-alt: #25211b;
+  --paper-ticket: #25211b;
+  --ink: #f5efe0;
+  --muted: #a39882;
+
+  --cyan-l: rgba(31, 111, 178, 0.24);
+  --magenta-l: rgba(217, 43, 92, 0.22);
+  --yellow-l: rgba(245, 197, 24, 0.2);
+  --orange-l: rgba(246, 124, 57, 0.22);
+
+  --dot: #3a3328;
+  --stroke: #5a5142;
+  --shadow-color: #080706;
+  --hair: #363026;
+  --perforation: #52493b;
+
+  --shadow: 4px 4px 0 var(--shadow-color), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-lg: 6px 6px 0 var(--shadow-color), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+
+  --mh-nav-text: #cfc5b0;
+  --mh-nav-text-strong: #f5efe0;
+  --mh-nav-icon: #a39882;
+  --mh-nav-hover: #2b2620;
+  --mh-nav-active: rgba(245, 197, 24, 0.2);
+  --mh-nav-active-shadow: 2px 2px 0 #080706;
+  --mh-sep: #363026;
+}
+
+body {
+  font-family: var(--f-sans);
+  color: var(--ink);
+  background: var(--canvas);
+}
+
+/* ==================== 外壳与分格骨架（去玻璃模糊，改漫画纸墨分格） ==================== */
+.app-shell.ant-layout,
+:root[data-theme='dark'] .app-shell.ant-layout,
+:root[data-glass='off'] .app-shell.ant-layout,
+:root[data-glass='off'][data-theme='dark'] .app-shell.ant-layout {
+  background-color: var(--canvas);
+  background-image: radial-gradient(circle, var(--dot) 1.05px, transparent 1.25px);
+  background-size: 8px 8px;
+}
+
+.app-rail,
+.app-sider-inner::before,
+.rail-item.active,
+.assistant-page .assistant-nav,
+.reports-page > .reports-side {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.app-rail,
+:root[data-glass='off'] .app-rail {
+  margin: 8px 0 8px 8px;
+  border: 2.5px solid var(--stroke);
+  border-radius: var(--r-panel);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+/* 图标栏顶部 4px CMYK 套色条 */
+.app-rail::before,
+:root[data-glass='off'] .app-rail::before {
+  display: block;
+  inset: 0 0 auto;
+  height: 4px;
+  opacity: 1;
+  background: var(--cmyk-bar);
+}
+
+.app-logo {
+  background: var(--cyan);
+  border: 2px solid var(--stroke);
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow-sm);
+}
+a.app-logo:hover {
+  transform: rotate(-4deg) translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--shadow-color);
+}
+a.app-logo:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--shadow-color);
+}
+
+.app-rail,
+.app-sider-inner,
+.assistant-nav {
+  --mh-nav-hover: #f2ead4;
+  --mh-nav-active: var(--yellow-l);
+  --mh-nav-active-shadow: var(--shadow-sm);
+}
+:root[data-theme='dark'] .app-rail,
+:root[data-theme='dark'] .app-sider-inner,
+:root[data-theme='dark'] .assistant-nav {
+  --mh-nav-hover: #2b2620;
+  --mh-nav-active: rgba(245, 197, 24, 0.2);
+}
+
+.rail-item {
+  width: 52px;
+  border: 2px solid transparent;
+  border-radius: var(--r-panel);
+  transition:
+    transform 0.16s var(--ease-soft),
+    background 0.16s var(--ease),
+    border-color 0.16s var(--ease),
+    box-shadow 0.16s var(--ease);
+}
+.rail-item:hover,
+.rail-item:not(.active):hover {
+  background: var(--mh-nav-hover);
+  color: var(--ink);
+}
+.rail-item.active {
+  background: var(--yellow-l);
+  border-color: var(--stroke);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink);
+  font-weight: 700;
+}
+.rail-item.active .rail-icon {
+  color: var(--ink);
+}
+:root[data-theme='dark'] .rail-item.active,
+:root[data-theme='dark'] .rail-item.active .rail-icon {
+  color: var(--ink);
+}
+
+/* 二级菜单面板 */
+.app-sider-inner::before,
+:root[data-glass='off'] .app-sider-inner::before {
+  border: 2.5px solid var(--stroke);
+  border-radius: var(--r-panel);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+.app-nav-title {
+  font-family: var(--f-display);
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+/* 写邮件主按钮：品红 + 墨线 + 硬阴影 + 物理按压 */
+.compose-button.ant-btn {
+  color: #fff;
+  background: var(--magenta);
+  border: 2.5px solid var(--stroke);
+  border-radius: var(--r-panel);
+  font-weight: 800;
+  box-shadow: 3px 3px 0 var(--shadow-color);
+  transition:
+    transform 0.16s var(--ease-soft),
+    box-shadow 0.16s var(--ease-soft);
+}
+.compose-button.ant-btn:not(:disabled):hover {
+  background: var(--magenta);
+  transform: translate(-2px, -2px);
+  box-shadow: 5px 5px 0 var(--shadow-color);
+}
+.compose-button.ant-btn:not(:disabled):active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--shadow-color);
+}
+
+/* 菜单项：留 2px 透明边框防选中跳动，选中项青底 + 墨线 */
+.app-nav.ant-menu .ant-menu-item,
+.app-nav.ant-menu .ant-menu-submenu-title {
+  border: 2px solid transparent;
+  border-radius: var(--r-panel);
+}
+.app-sider-inner .app-nav.ant-menu .ant-menu-item:not(.ant-menu-item-selected):hover,
+.app-sider-inner .app-nav.ant-menu .ant-menu-submenu-title:hover {
+  background: var(--mh-nav-hover);
+  box-shadow: none;
+}
+.app-nav.ant-menu .ant-menu-item-selected {
+  background: var(--cyan-l) !important;
+  border: 2px solid var(--stroke);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink) !important;
+  font-weight: 700;
+}
+.app-nav.ant-menu .ant-menu-item-selected .ant-menu-item-icon {
+  color: var(--ink);
+}
+
+.nav-count {
+  font-family: var(--f-mono);
+  font-weight: 700;
+  color: var(--muted);
+}
+.nav-count-unread,
+.nav-count-warning,
+.nav-count-error {
+  border: 1.5px solid var(--stroke);
+  border-radius: var(--r-bubble);
+  line-height: 16px;
+}
+.nav-count-unread {
+  color: var(--ink);
+  background: var(--cyan-l);
+}
+.nav-count-warning {
+  color: var(--ink);
+  background: var(--yellow-l);
+}
+.nav-count-error {
+  color: var(--ink);
+  background: var(--magenta-l);
+}
+
+/* 主画布分格 */
+.app-canvas.ant-layout-content {
+  margin: 8px 8px 8px 0;
+  border: 2.5px solid var(--stroke);
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow);
+  background: var(--paper);
+}
+.sider-resize::after {
+  width: 3px;
+  background: var(--cyan);
+}
+.sider-scrim {
+  background: rgba(26, 26, 26, 0.35);
+}
+
+/* ==================== 邮件工作台（三栏协同 & 移动端快切带） ==================== */
+.mail-topbar {
+  background: var(--paper);
+  border-bottom: 2px solid var(--stroke) !important;
+}
+.mail-view-title.ant-typography {
+  font-family: var(--f-display);
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.mail-search.ant-input-affix-wrapper {
+  border: 2px solid var(--stroke);
+  border-radius: var(--r-panel);
+  background: var(--paper);
+  box-shadow: none;
+  transition: box-shadow 0.16s var(--ease);
+}
+.mail-search.ant-input-affix-wrapper:focus-within,
+.mail-search.ant-input-affix-wrapper-focused {
+  border-color: var(--stroke);
+  box-shadow: 3px 3px 0 var(--shadow-color);
+}
+.mail-search .mail-search-ai.on.ant-btn {
+  color: var(--ink);
+  background: var(--yellow-l);
+  border: 1.5px solid var(--stroke);
+}
+
+/* 窄屏快切带：单行横向滑动（邮箱内显示文件夹+未读；全局显示常用视图） */
+.mail-quick-strip {
+  display: flex;
+  align-items: center;
+  padding: 6px 10px;
+  background: var(--paper-alt);
+  border-bottom: 1.5px solid var(--stroke);
+  flex: none;
+}
+.mail-switcher-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: calc(100vw - 110px);
+  height: 36px;
+  padding: 0 12px 0 10px;
+  border: 2px solid var(--stroke);
+  border-radius: var(--r-bubble);
+  background: var(--yellow-l);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink);
+  font-family: var(--f-display);
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.mail-switcher-btn:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--shadow-color);
+}
+.mail-switcher-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--stroke);
+}
+.mail-switcher-icon {
+  flex: none;
+  font-size: 15px;
+}
+.mail-switcher-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mail-switcher-err {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--magenta);
+}
+.mail-switcher-caret {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+.mail-quick-views {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+.mail-quick-views::-webkit-scrollbar {
+  display: none;
+}
+.mail-quick-pill {
+  flex: none;
+  padding: 4px 11px;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-bubble);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 0.14s var(--ease-soft),
+    background 0.14s var(--ease),
+    box-shadow 0.14s var(--ease);
+}
+.mail-quick-pill.active {
+  background: var(--cyan-l);
+  border: 1.5px solid var(--stroke);
+  box-shadow: var(--shadow-sm);
+  font-weight: 800;
+}
+.thread-subject-mobile {
+  width: 100%;
+  font-size: 14px;
+}
+.thread-tags-mobile {
+  flex-wrap: wrap;
+}
+
+.mail-splitter .ant-splitter-bar-dragger::before {
+  width: 2px !important;
+  background: var(--hair) !important;
+}
+.mail-splitter .ant-splitter-bar-dragger:hover::before,
+.mail-splitter .ant-splitter-bar-dragger-active::before {
+  background: var(--cyan) !important;
+}
+
+/* 列表顶栏 & 会话行：列表内用 1px 细线，选中 / 勾选才上 2px 墨线 */
+.thread-toolbar {
+  background: var(--paper-alt);
+  border-bottom: 1px solid var(--hair) !important;
+}
+.thread-toolbar.is-checked {
+  background: var(--yellow-l) !important;
+  border-bottom: 2px solid var(--stroke) !important;
+}
+
+.thread-item {
+  position: relative;
+  margin: 2px 6px;
+  border: 2px solid transparent;
+  border-bottom: 1px solid var(--hair);
+  border-radius: var(--r-panel);
+  transition:
+    background 0.14s var(--ease),
+    border-color 0.14s var(--ease),
+    box-shadow 0.14s var(--ease);
+}
+.thread-item:hover {
+  background: var(--paper-alt);
+}
+.thread-item.unread {
+  background: var(--paper);
+}
+.thread-item.unread::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 8px;
+  bottom: 8px;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--cyan);
+}
+.thread-item.active {
+  background: var(--yellow-l);
+  border: 2px solid var(--stroke);
+  box-shadow: var(--shadow-sm);
+}
+.thread-item.checked {
+  background: var(--cyan-l);
+  border: 2px solid var(--stroke);
+  box-shadow: var(--shadow-sm);
+}
+.thread-item.context {
+  border: 2px dashed var(--stroke);
+  box-shadow: none;
+}
+.thread-item .unread-dot {
+  background: var(--cyan);
+}
+.thread-item .thread-lead-checked {
+  background: var(--cyan);
+  border: 2px solid var(--stroke);
+}
+.sender-avatar {
+  border: 2px solid var(--stroke);
+  box-shadow: none;
+}
+.sender-avatar.has-icon {
+  box-shadow: none;
+}
+
+/* 阅读区：粘性墨线顶栏 + 票券打孔消息分隔线 + AI 旁白框 */
+.reader-header {
+  background: var(--paper) !important;
+  border-bottom: 2px solid var(--stroke) !important;
+}
+.message-card {
+  border-bottom: 0;
+  background-image: repeating-linear-gradient(to right, var(--perforation) 0 6px, transparent 6px 12px);
+  background-repeat: no-repeat;
+  background-position: bottom;
+  background-size: 100% 1px;
+}
+.message-card:last-of-type {
+  background-image: none;
+}
+.message-card:not(.expanded) .message-head:hover {
+  background: var(--paper-alt);
+}
+.insight-card {
+  background: var(--yellow-l);
+  border: 2px solid var(--stroke);
+  border-radius: var(--r-panel);
+  box-shadow: 3px 3px 0 var(--shadow-color);
+}
+.remote-blocked {
+  background: var(--orange-l);
+  border: 1.5px solid var(--stroke);
+  border-radius: var(--r-panel);
+  color: var(--ink);
+}
+.email-frame {
+  border: 1.5px solid var(--hair);
+  border-radius: var(--r-panel);
+}
+
+/* ==================== 概览 CMYK 轮转磁贴 & 全局 Antd 组件印刷化 ==================== */
+.overview-tile {
+  position: relative;
+  overflow: hidden;
+  padding: 16px 16px 14px;
+  background: var(--paper);
+  border: 2.5px solid var(--stroke);
+  border-radius: var(--r-panel);
+  box-shadow: 4px 4px 0 var(--shadow-color), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  transition:
+    transform 0.18s var(--ease-soft),
+    box-shadow 0.18s var(--ease-soft);
+}
+:root[data-theme='dark'] .overview-tile {
+  box-shadow: 4px 4px 0 var(--shadow-color), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.overview-tile:nth-child(4n + 1) {
+  --card-c: var(--cyan);
+}
+.overview-tile:nth-child(4n + 2) {
+  --card-c: var(--magenta);
+}
+.overview-tile:nth-child(4n + 3) {
+  --card-c: var(--yellow);
+}
+.overview-tile:nth-child(4n + 4) {
+  --card-c: var(--orange);
+}
+.overview-tile::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 5px;
+  background: var(--card-c, var(--cyan));
+  transition: height 0.16s var(--ease);
+}
+.overview-tile:hover {
+  background: var(--paper);
+  border-color: var(--stroke);
+  transform: translate(-2px, -2px);
+  box-shadow: 6px 6px 0 var(--shadow-color);
+}
+.overview-tile:hover::before {
+  height: 8px;
+}
+.overview-tile:active {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0 var(--shadow-color);
+}
+.overview-tile > div {
+  font-weight: 800 !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 卡片 & 表格 */
+.ant-card {
+  background: var(--paper);
+  border: 2px solid var(--stroke) !important;
+  border-radius: var(--r-panel) !important;
+  box-shadow: 3px 3px 0 var(--shadow-color);
+}
+.ant-card .ant-card-head {
+  border-bottom: 1px solid var(--hair);
+  font-weight: 800;
+}
+
+.ant-table-wrapper .ant-table-container {
+  border: 2px solid var(--stroke) !important;
+  border-radius: var(--r-panel) !important;
+  overflow: hidden;
+  background: var(--paper);
+}
+.ant-table-wrapper .ant-table-thead > tr > th,
+.ant-table-wrapper .ant-table-thead > tr > td {
+  font-weight: 800;
+  border-bottom: 2px solid var(--stroke) !important;
+}
+.ant-table-wrapper .ant-table-tbody > tr > td {
+  border-bottom-color: var(--hair) !important;
+}
+
+/* 按钮与分段控制器 */
+.ant-btn-primary:not(:disabled) {
+  border: 2px solid var(--stroke);
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow-sm);
+  font-weight: 700;
+  transition:
+    transform 0.16s var(--ease-soft),
+    box-shadow 0.16s var(--ease-soft);
+}
+.ant-btn-primary:not(:disabled):hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--shadow-color);
+}
+.ant-btn-primary:not(:disabled):active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--shadow-color);
+}
+.ant-btn-default:not(.ant-btn-text):not(.ant-btn-link) {
+  border: 1.5px solid var(--stroke);
+  border-radius: var(--r-panel);
+  background: var(--paper);
+}
+.ant-tag {
+  border-radius: var(--r-bubble);
+  font-weight: 600;
+}
+.ant-segmented {
+  border: 2px solid var(--stroke);
+  border-radius: var(--r-panel) !important;
+  background: var(--canvas) !important;
+}
+.ant-segmented .ant-segmented-item-selected,
+.ant-segmented .ant-segmented-thumb {
+  background: var(--paper) !important;
+  border: 1.5px solid var(--stroke);
+  box-shadow: 1px 1px 0 var(--shadow-color) !important;
+}
+
+/* 弹窗 / 浮层 / 下拉 / 搜索面板：纸质硬边，无模糊 */
+.ant-modal .ant-modal-container,
+.ant-modal .ant-modal-content,
+.ant-popover .ant-popover-inner,
+.ant-dropdown .ant-dropdown-menu,
+.search-panel {
+  background: var(--paper-ticket) !important;
+  border: 2.5px solid var(--stroke) !important;
+  border-radius: var(--r-panel) !important;
+  box-shadow: var(--shadow-lg) !important;
+}
+.compose-modal .cv-card {
+  border: 2px solid var(--stroke);
+  border-radius: var(--r-panel);
+  box-shadow: 3px 3px 0 var(--shadow-color);
+}
+.compose-modal.is-editing .ant-modal-container {
+  background: var(--canvas) !important;
+}
+
+/* ==================== 报告分格 ==================== */
+.reports-page > .reports-side,
+:root[data-glass='off'] .reports-page > .reports-side {
+  border: 2.5px solid var(--stroke) !important;
+  border-radius: var(--r-panel);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  --mh-nav-hover: var(--paper-alt);
+  --mh-nav-active: var(--yellow-l);
+  --mh-nav-active-shadow: var(--shadow-sm);
+}
+.reports-page > .reports-main {
+  border: 2.5px solid var(--stroke);
+  border-radius: var(--r-panel);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+.reports-side .report-item {
+  border: 2px solid transparent;
+  border-radius: var(--r-panel);
+}
+.reports-side .report-item.active {
+  background: var(--yellow-l);
+  border: 2px solid var(--stroke);
+  box-shadow: var(--shadow-sm);
+}
+
+/* ==================== AI 助手独立页（彩漫双栏 / 手机单栏） ==================== */
+.app-canvas.ant-layout-content:has(> .app-page > .assistant-page:not(.is-mobile)) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  overflow: visible;
+}
+.assistant-page {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  gap: 8px;
+}
+.assistant-page .assistant-nav,
+:root[data-glass='off'] .assistant-page .assistant-nav {
+  width: 240px;
+  border: 2.5px solid var(--stroke);
+  border-radius: var(--r-panel);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+.assistant-page .assistant-main {
+  border: 2.5px solid var(--stroke);
+  border-radius: var(--r-panel);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+.assistant-page.is-mobile {
+  gap: 0;
+}
+.assistant-page.is-mobile .assistant-main {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--paper);
+}
+.assistant-head {
+  background: var(--paper-alt);
+  border-bottom: 2px solid var(--stroke);
+}
+.assistant-user .ant-bubble-content {
+  background: var(--yellow-l) !important;
+  color: var(--ink) !important;
+  border: 2px solid var(--stroke) !important;
+  border-radius: var(--r-bubble) !important;
+  box-shadow: var(--shadow-sm) !important;
+}
+
+/* ==================== 邮件顶栏集成写邮件按钮 ==================== */
+.mail-compose-btn.ant-btn {
+  color: #fff;
+  background: var(--magenta);
+  border: 2px solid var(--stroke);
+  border-radius: var(--r-panel);
+  font-weight: 800;
+  box-shadow: var(--shadow-sm);
+}
+.mail-compose-btn.ant-btn:not(:disabled):hover {
+  color: #fff;
+  background: var(--magenta);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--shadow-color);
+}
+.mail-compose-btn.ant-btn:not(:disabled):active {
+  color: #fff;
+  background: var(--magenta);
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--shadow-color);
+}
+
+/* ==================== 手机端布局与抽屉适配（保持满屏阅读空间） ==================== */
+.app-shell-mobile .app-canvas.ant-layout-content {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--paper);
+}
+.mobile-tabbar {
+  background: var(--paper);
+  border-top: 2.5px solid var(--stroke);
+}
+.mobile-tab {
+  color: var(--muted);
+}
+.mobile-tab.active {
+  color: var(--ink);
+  font-weight: 800;
+}
+.mobile-tab.active .mobile-tab-icon {
+  padding: 2px 12px;
+  border: 2px solid var(--stroke);
+  border-radius: var(--r-bubble);
+  background: var(--yellow-l);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink);
+}
+.mobile-tab-badge {
+  border: 1.5px solid var(--stroke);
+  background: var(--cyan);
+  box-shadow: none;
+  font-family: var(--f-mono);
+}
+.mobile-tab-badge.warning {
+  background: var(--yellow);
+  color: var(--ink);
+}
+.mobile-tab-dot {
+  border: 1.5px solid var(--stroke);
+  background: var(--magenta);
+}
+
+/* 顶部上下文聚合条：工作台 6 视图直切 / 管理子页返回与兄弟切换 */
+.mobile-hub-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: calc(6px + env(safe-area-inset-top)) 10px 6px;
+  background: var(--paper-alt);
+  border-bottom: 1.5px solid var(--stroke);
+}
+.mobile-hub-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 4px 9px;
+  border: 1.5px solid var(--stroke);
+  border-radius: var(--r-panel);
+  background: var(--paper);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.mobile-hub-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+.mobile-hub-pills::-webkit-scrollbar {
+  display: none;
+}
+.mobile-hub-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 4px 11px;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-bubble);
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.mobile-hub-pill.active {
+  background: var(--yellow-l);
+  border: 2px solid var(--stroke);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink);
+  font-weight: 800;
+}
+.mobile-hub-pill-badge {
+  padding: 0 5px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-bubble);
+  background: var(--yellow);
+  color: var(--ink);
+  font-family: var(--f-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+}
+.mobile-hub-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--magenta);
+}
+
+/* 邮箱/文件夹底部抽屉（Bottom Sheet） */
+.mailbox-sheet .ant-drawer-content-wrapper {
+  box-shadow: none !important;
+}
+.mailbox-sheet .ant-drawer-section,
+.mailbox-sheet .ant-drawer-content {
+  border-top: 2.5px solid var(--stroke);
+  border-top-left-radius: var(--r-ticket);
+  border-top-right-radius: var(--r-ticket);
+  background: var(--canvas);
+  overflow: hidden;
+}
+.mailbox-sheet-handle {
+  width: 40px;
+  height: 4px;
+  margin: 8px auto 2px;
+  border-radius: 2px;
+  background: var(--perforation);
+  flex: none;
+}
+.mailbox-sheet-head {
+  padding: 6px 12px 10px 16px;
+  border-bottom: 1.5px solid var(--stroke);
+  background: var(--paper);
+  flex: none;
+}
+.mailbox-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px calc(18px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.mailbox-sheet-sec-title {
+  margin-bottom: 8px;
+  font-family: var(--f-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.mailbox-sheet-views {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.mailbox-sheet-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mailbox-sheet-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border: 1.5px solid var(--stroke);
+  border-radius: var(--r-panel);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: start;
+}
+.mailbox-sheet-chip.active {
+  background: var(--yellow-l);
+  box-shadow: var(--shadow-sm);
+  font-weight: 800;
+}
+.mailbox-sheet-count {
+  padding: 0 6px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-bubble);
+  background: var(--cyan-l);
+  color: var(--ink);
+  font-family: var(--f-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 17px;
+  flex: none;
+}
+.mailbox-sheet-accounts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mailbox-sheet-account {
+  padding: 10px;
+  border: 1.5px solid var(--stroke);
+  border-radius: var(--r-panel);
+  background: var(--paper);
+}
+.mailbox-sheet-account.active {
+  background: var(--yellow-l);
+  box-shadow: var(--shadow-sm);
+}
+.mailbox-sheet-account-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.mailbox-sheet-err {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--magenta);
+  flex: none;
+}
+.mailbox-sheet-folders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hair);
+}
+.mailbox-sheet-folder {
+  padding: 3px 9px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-bubble);
+  background: var(--paper-alt);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mailbox-sheet-folder.active {
+  background: var(--cyan-l);
+  font-weight: 800;
+}
+
+/* 阅读页手机底部固定拇指回复栏 */
+.reader-mobile-foot {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  background: var(--paper);
+  border-top: 2px solid var(--stroke);
+}
+.reader-mobile-foot .ant-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 38px;
+}
+
+/* 手机「管理」聚合页（/manage） */
+.mobile-hub-page {
+  height: 100%;
+  overflow-y: auto;
+  padding: 14px 14px 24px;
+  box-sizing: border-box;
+  background-color: var(--canvas);
+  background-image: radial-gradient(circle, var(--dot) 1.05px, transparent 1.25px);
+  background-size: 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.mobile-hub-user {
+  padding: 14px;
+  background: var(--paper);
+  border: 2px solid var(--stroke);
+  border-radius: var(--r-panel);
+  box-shadow: 3px 3px 0 var(--shadow-color);
+}
+.mobile-hub-section-title {
+  margin-bottom: 8px;
+  font-family: var(--f-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.mobile-hub-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.mobile-hub-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 10px;
+  overflow: hidden;
+  border: 2px solid var(--stroke);
+  border-radius: var(--r-panel);
+  background: var(--paper);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: start;
+  cursor: pointer;
+}
+.mobile-hub-tile:nth-child(4n + 1) {
+  --card-c: var(--cyan);
+}
+.mobile-hub-tile:nth-child(4n + 2) {
+  --card-c: var(--magenta);
+}
+.mobile-hub-tile:nth-child(4n + 3) {
+  --card-c: var(--yellow);
+}
+.mobile-hub-tile:nth-child(4n + 4) {
+  --card-c: var(--orange);
+}
+.mobile-hub-tile::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--card-c, var(--cyan));
+}
+.mobile-hub-tile:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--shadow-color);
+}
+.mobile-hub-tile-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  font-size: 15px;
+  color: var(--ink);
+}
+.mobile-hub-tile-label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-hub-tile-badge {
+  padding: 0 6px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-bubble);
+  background: var(--cyan-l);
+  font-family: var(--f-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 17px;
+  flex: none;
+}
+.mobile-hub-tile-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--magenta);
+  flex: none;
+}
+
+/* 手机单列卡片列表（草稿 / 账号 / 订阅 / 通讯录） */
+.mobile-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 12px;
+}
+.mobile-item-card {
+  padding: 12px;
+  background: var(--paper);
+  border: 1.5px solid var(--stroke);
+  border-radius: var(--r-panel);
+  box-shadow: 2px 2px 0 var(--shadow-color);
+  cursor: pointer;
+}
+.mobile-item-card-actions {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hair);
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ==================== 平滑滚动 & 手机端细节收口 ==================== */
+.email-frame {
+  touch-action: pan-x pan-y;
+}
+.reader-scroll,
+.overview-page,
+.mobile-hub-page {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+@media (max-width: 767.98px) {
+  /* 工作台或管理页已有顶部 hub-strip 占安全区时，画布不再重复加顶内边距 */
+  .app-shell-mobile:has(> .mobile-hub-strip) .app-canvas.ant-layout-content {
+    padding-top: 0;
+  }
+  .app-shell-mobile .thread-list > .ant-listy {
+    height: 100%;
+    max-height: 100%;
+    padding-bottom: 20px;
+    box-sizing: border-box;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+  }
+  .app-shell-mobile .thread-list .ant-listy-holder-inner {
+    padding-bottom: 20px;
+  }
+  .overview-grid > .ant-card > .ant-card-body,
+  .overview-summary > .ant-card-body {
+    max-height: none;
+    overflow-y: visible;
+  }
+  .app-shell-mobile .thread-item {
+    margin: 0;
+    padding: 11px 12px 11px 10px;
+    border: 0;
+    border-bottom: 1px solid var(--hair);
+    border-radius: 0;
+  }
+  .app-shell-mobile .thread-item.active,
+  .app-shell-mobile .thread-item.checked {
+    border: 0;
+    border-bottom: 1px solid var(--hair);
+    box-shadow: none;
+  }
+  .app-shell-mobile .ant-btn-default:not(.ant-btn-text):not(.ant-btn-link) {
+    border-width: 1.5px;
+    box-shadow: none;
+  }
+  .app-shell-mobile .ant-card {
+    border-width: 1.5px !important;
+    box-shadow: 2px 2px 0 var(--shadow-color);
+  }
+}
+
+@media (max-width: 991.98px) {
+  .reports-page > .reports-side,
+  .reports-page > .reports-main {
+    border: 0 !important;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+  }
+}
+
+/* ==================== 键盘聚焦环与减少动态效果兜底 ==================== */
+button:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid var(--magenta);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overview-tile,
+  .rail-item,
+  .compose-button.ant-btn,
+  .ant-btn-primary,
+  .mail-quick-pill {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+:root[data-motion='off'] * {
+  transition: none !important;
+  animation: none !important;
+}

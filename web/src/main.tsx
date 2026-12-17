@@ -12,6 +12,7 @@ import { App } from './App';
 import { useLocale } from './i18n';
 import { BORDER_TOKENS, RADIUS, useAccent, useBorder, useComponentSize, useDarkMode, useMotion, useRadius } from './lib/theme';
 import './styles.css';
+import './comic-print.css';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 10_000 } },
@@ -35,9 +36,52 @@ function Root() {
       theme={{
         algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
         // motion 关掉 antd 组件自己的动画（弹窗、下拉、波纹等），样式表里的过渡按 <html data-motion> 关
-        token: { colorPrimary: accent, borderRadius: Math.round(6 * r), motion, ...border },
+        token: {
+          colorPrimary: accent,
+          ...(dark
+            ? {
+                colorBgLayout: '#151310',
+                colorBgContainer: '#201d18',
+                colorBgElevated: '#28241e',
+                colorText: '#f5efe0',
+                colorTextSecondary: '#cfc5b0',
+                colorTextTertiary: '#a39882',
+                colorBorder: '#52493b',
+                colorBorderSecondary: '#363026',
+                colorSplit: '#363026',
+                colorFillTertiary: '#2b2620',
+                colorFillQuaternary: '#25211b',
+                colorPrimaryBg: 'rgba(31, 111, 178, 0.24)',
+                boxShadow: '4px 4px 0 #080706',
+                boxShadowSecondary: '4px 4px 0 #080706',
+              }
+            : {
+                colorBgLayout: '#f7f0dd',
+                colorBgContainer: '#fffdf7',
+                colorBgElevated: '#fffefa',
+                colorText: '#1a1a1a',
+                colorTextSecondary: '#4a4438',
+                colorTextTertiary: '#6b6350',
+                colorBorder: '#c9be9f',
+                colorBorderSecondary: '#e6dcc4',
+                colorSplit: '#e6dcc4',
+                colorFillTertiary: '#f2ead4',
+                colorFillQuaternary: '#faf4e4',
+                colorPrimaryBg: '#d6ecfa',
+                colorPrimaryBorder: '#1f6fb2',
+                colorWarning: '#d99b00',
+                colorError: '#d92b5c',
+                boxShadow: '4px 4px 0 #1a1a1a',
+                boxShadowSecondary: '4px 4px 0 #1a1a1a',
+              }),
+          borderRadius: Math.round(4 * r),
+          borderRadiusLG: Math.round(4 * r),
+          borderRadiusSM: Math.round(4 * r),
+          motion,
+          ...border,
+        },
         components: {
-          // 分段控制器和左侧菜单同一套配色：浅灰底槽，选中项白底（深色下浅一档的灰）+ 细阴影
+          // 分段控制器和左侧菜单同一套配色：暖纸底槽，选中项白纸 + 墨线细硬阴影
           Segmented: {
             trackBg: 'var(--mh-nav-hover)',
             trackPadding: 3,
@@ -47,22 +91,23 @@ function Root() {
             itemActiveBg: 'var(--mh-nav-hover)',
             itemSelectedBg: 'var(--mh-nav-active)',
             itemSelectedColor: 'var(--mh-nav-text-strong)',
-            borderRadius: Math.round(9 * r),
-            borderRadiusSM: Math.round(7 * r),
-            borderRadiusXS: Math.round(6 * r),
+            borderRadius: Math.round(4 * r),
+            borderRadiusSM: Math.round(4 * r),
+            borderRadiusXS: Math.round(4 * r),
           },
-          // 分页和分段控制器一个样子（见 styles.css「分页」）：页码放在浅灰底槽里，这里只把默认的底色、边框去掉，尺寸和底槽对齐
+          // 分页和分段控制器一个样子（见 styles.css「分页」）
           Pagination: {
             itemSizeSM: 30,
             itemBg: 'transparent',
             itemActiveBg: 'transparent',
             itemLinkBg: 'transparent',
           },
-          // 表格统一带边框，行高收紧一点，表头用次要文字色
+          // 表格统一带边框，暖纸表头，行高收紧
           Table: {
             cellPaddingBlock: 12,
             cellPaddingBlockMD: 10,
-            headerColor: dark ? 'rgba(255, 255, 255, 0.65)' : 'rgba(0, 0, 0, 0.65)',
+            headerBg: dark ? '#27231d' : '#f2ead4',
+            headerColor: dark ? '#cfc5b0' : '#1a1a1a',
             headerSplitColor: 'transparent',
           },
         },

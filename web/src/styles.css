@@ -1153,6 +1153,7 @@ body,
 /* 标题下拉里的历史会话 */
 .assistant-history {
   width: 280px;
+  max-width: calc(100vw - 32px);
   max-height: min(440px, 60vh);
   overflow: auto;
   margin: -4px;
@@ -4430,4 +4431,365 @@ a.app-logo:focus-visible {
   white-space: pre-wrap;
   word-break: break-word;
   font-family: var(--ant-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+/* ======================= 手机布局（< 768px） =======================
+   图标栏和菜单面板收进左侧抽屉；内容区铺满屏幕，不再四周留白做悬浮卡片；底部是标签栏 */
+.app-shell-mobile {
+  --mobile-tabbar-h: 56px;
+  height: 100%;
+  height: 100dvh;
+  flex-direction: column;
+}
+.app-shell-mobile .app-canvas.ant-layout-content,
+.app-shell-mobile.ant-layout .app-canvas.ant-layout-content {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  transition: none;
+  padding-top: env(safe-area-inset-top);
+}
+/* 报告页在桌面上让外框透明、自己画玻璃面板；手机和窄屏铺满，去掉多余双层边框 */
+.app-shell-mobile .app-canvas.ant-layout-content:has(> .app-page > .reports-page) {
+  background: var(--ant-color-bg-container);
+}
+@media (max-width: 991.98px) {
+  .reports-page > .reports-side,
+  .reports-page > .reports-main {
+    margin-right: 0;
+    border-radius: 0;
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+.mobile-tabbar {
+  position: relative;
+  z-index: 10;
+  flex: none;
+  display: flex;
+  height: var(--mobile-tabbar-h);
+  padding-bottom: env(safe-area-inset-bottom);
+  box-sizing: content-box;
+  background: var(--ant-color-bg-container);
+  border-top: 1px solid var(--ant-color-split);
+}
+.mobile-tab {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ant-color-text-tertiary);
+  font-size: 11px;
+  line-height: 1.2;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 0.15s;
+}
+.mobile-tab:active .mobile-tab-icon {
+  transform: scale(0.92);
+}
+.mobile-tab.active {
+  color: var(--ant-color-primary);
+  font-weight: 500;
+}
+.mobile-tab-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  font-size: 20px;
+  line-height: 1;
+  transition: transform 0.1s;
+}
+.mobile-tab-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-tab-badge {
+  position: absolute;
+  top: -5px;
+  left: calc(100% - 8px);
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  color: #fff;
+  background: var(--ant-color-primary);
+  box-shadow: 0 0 0 1.5px var(--ant-color-bg-container);
+}
+.mobile-tab-badge.warning {
+  background: var(--ant-color-warning);
+}
+.mobile-tab-dot {
+  position: absolute;
+  top: -1px;
+  right: -4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ant-color-error);
+}
+/* 写邮件：右下角的悬浮按钮，在标签栏上方 */
+.mobile-fab.ant-btn {
+  position: fixed;
+  right: 16px;
+  bottom: calc(var(--mobile-tabbar-h) + env(safe-area-inset-bottom) + 16px);
+  z-index: 20;
+  width: 52px;
+  height: 52px;
+  font-size: 20px;
+  box-shadow:
+    0 6px 16px color-mix(in srgb, var(--mh-accent) 35%, transparent),
+    0 2px 4px rgba(0, 0, 0, 0.12);
+}
+.app-shell-mobile:not(.has-tabbar) .mobile-fab.ant-btn {
+  bottom: calc(env(safe-area-inset-bottom) + 16px);
+}
+/* AI 助手：铺满屏幕，但让出底部标签栏，方便随时切走 */
+.app-shell-mobile .assistant-dock.floating {
+  inset: calc(env(safe-area-inset-top) + 8px) 8px calc(env(safe-area-inset-bottom) + 8px);
+  width: auto;
+  height: auto;
+}
+.app-shell-mobile.has-tabbar .assistant-dock.floating {
+  bottom: calc(var(--mobile-tabbar-h) + env(safe-area-inset-bottom) + 8px);
+}
+
+/* 左侧导航抽屉：左边图标栏，右边当前分区的菜单 */
+.mobile-nav-drawer .ant-drawer-section,
+.mobile-nav-drawer .ant-drawer-content {
+  background: linear-gradient(160deg, #eef1f7, #e9ecf3);
+}
+:root[data-theme='dark'] .mobile-nav-drawer .ant-drawer-section,
+:root[data-theme='dark'] .mobile-nav-drawer .ant-drawer-content {
+  background: #0b0b0e;
+}
+:root[data-glass='off'] .mobile-nav-drawer .ant-drawer-section,
+:root[data-glass='off'] .mobile-nav-drawer .ant-drawer-content {
+  background: #eceef2;
+}
+:root[data-glass='off'][data-theme='dark'] .mobile-nav-drawer .ant-drawer-section,
+:root[data-glass='off'][data-theme='dark'] .mobile-nav-drawer .ant-drawer-content {
+  background: #0b0b0c;
+}
+.mobile-nav-drawer .ant-drawer-body {
+  padding-top: env(safe-area-inset-top) !important;
+  padding-bottom: env(safe-area-inset-bottom) !important;
+}
+.mobile-nav-drawer .app-rail {
+  width: 64px !important;
+}
+.mobile-nav-drawer .rail-scroll,
+.mobile-nav-drawer .app-nav {
+  overscroll-behavior: contain;
+}
+.mobile-nav-drawer .app-sider-inner {
+  padding-right: 8px;
+}
+.mobile-nav-drawer .app-sider-inner::before {
+  inset: 8px;
+}
+/* 抽屉里的菜单项不需要悬停效果，按下时给个反馈 */
+.mobile-nav-drawer .app-nav.ant-menu .ant-menu-item:active,
+.mobile-nav-drawer .app-nav.ant-menu .ant-menu-submenu-title:active {
+  background: var(--mh-glass-hover);
+}
+
+/* 平板 / 窄桌面（768px – 991px）：侧栏展开时作为浮层盖在内容上方，不把邮件区挤窄 */
+.sider-scrim {
+  position: fixed;
+  inset: 0;
+  left: 76px;
+  z-index: 40;
+  background: rgba(0, 0, 0, 0.22);
+}
+.app-sider.app-sider-overlay.ant-layout-sider {
+  position: fixed !important;
+  left: 76px;
+  top: 0;
+  bottom: 0;
+  z-index: 45;
+  height: 100%;
+  max-width: calc(100vw - 84px);
+}
+.app-sider.app-sider-overlay + .app-canvas.ant-layout-content {
+  margin-left: 8px;
+}
+
+/* 窄屏阅读区：主题单独一行，可以换行完整显示 */
+.reader-subject {
+  padding: 14px 16px 6px;
+}
+.reader-subject .ant-typography {
+  word-break: break-word;
+}
+.reader-subject h4.ant-typography {
+  font-size: 19px;
+  line-height: 1.35;
+}
+.reader-actions.compact .ant-btn {
+  width: 38px;
+  height: 38px;
+}
+@media (max-width: 767.98px) {
+  /* 手机：发件人只显示名字，地址在展开的收件人信息里能看到 */
+  .message-from-address {
+    display: none !important;
+  }
+  .message-head {
+    padding: 12px 4px;
+  }
+  .message-content {
+    padding: 0 0 16px;
+  }
+  /* 回复 / 转发按钮平分一行，更好点 */
+  .message-content > .ant-flex:last-child > .ant-btn {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+
+/* 触屏：长按会话用来多选，不弹系统的文字选择 / 链接菜单 */
+@media (hover: none) {
+  .thread-item {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .thread-item:hover {
+    background: none;
+  }
+  .thread-item.active,
+  .thread-item.checked {
+    background: var(--ant-color-primary-bg);
+  }
+  .thread-item:active {
+    background: var(--mh-nav-hover);
+  }
+}
+@media (max-width: 767.98px) {
+  .thread-item {
+    padding: 11px 10px 11px 8px;
+    margin: 0 4px;
+  }
+  .thread-list .thread-item {
+    margin-right: 4px;
+  }
+}
+
+/* 概览页与设置页外壳 */
+.overview-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+.settings-page-head {
+  padding: 24px 24px 16px;
+}
+.settings-page-body {
+  padding: 0 24px 24px;
+}
+.mobile-scroll-x {
+  overflow-x: auto;
+  scrollbar-width: none;
+  max-width: 100%;
+}
+.mobile-scroll-x::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 767.98px) {
+  .overview-page {
+    padding: 14px;
+    gap: 12px;
+  }
+  .overview-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: auto;
+  }
+  .overview-grid > .ant-card > .ant-card-body {
+    max-height: 360px;
+  }
+  .settings-page-head {
+    padding: 14px 14px 12px;
+  }
+  .settings-page-body {
+    padding: 0 14px 14px;
+  }
+
+  /* 写信弹窗 & 富文本工具栏：手机端保持单行横向滑动，安全区对齐 */
+  .compose-modal.is-narrow .cv-head {
+    padding-top: env(safe-area-inset-top);
+  }
+  .compose-modal.is-narrow .cv-foot {
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  }
+  .compose-modal.is-narrow.is-editing .cv-scroll {
+    padding: 0 8px;
+    gap: 8px;
+  }
+  .rich-editor-toolbar > .ant-flex {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .rich-editor-toolbar > .ant-flex::-webkit-scrollbar {
+    display: none;
+  }
+  .rich-editor-toolbar > .ant-flex > * {
+    flex: none;
+  }
+
+  /* 手机视口全局兜底：抽屉与弹窗不超出屏幕，独立页面边距收紧，输入框防 iOS 自动放大 */
+  .ant-drawer-content-wrapper {
+    max-width: 100vw !important;
+  }
+  .ant-modal:not(.compose-modal .ant-modal) {
+    max-width: calc(100vw - 16px) !important;
+    margin-inline: auto;
+  }
+  .app-shell-mobile .app-page > div[style*='padding: 24px'] {
+    padding: 14px !important;
+  }
+  .app-shell-mobile .ant-input-search,
+  .app-shell-mobile .ant-select,
+  .app-shell-mobile .ant-picker {
+    max-width: 100%;
+  }
+  .app-shell-mobile .mail-search.ant-input-affix-wrapper {
+    height: 38px;
+  }
+  .app-shell-mobile .mail-search input,
+  .app-shell-mobile .compose-subject {
+    font-size: 16px;
+  }
+  .app-shell-mobile .ant-table-cell {
+    padding: 10px 8px !important;
+  }
+  .app-shell-mobile .ant-table-content,
+  .app-shell-mobile .ant-table-body {
+    -webkit-overflow-scrolling: touch;
+  }
 }

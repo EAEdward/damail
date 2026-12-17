@@ -1,5 +1,8 @@
-import { Flex, Typography } from 'antd';
+import { MenuOutlined } from '@ant-design/icons';
+import { Button, Flex, Typography } from 'antd';
 import type { ReactNode } from 'react';
+import { t } from '../i18n';
+import { useMobileNav } from '../lib/responsive';
 
 /**
  * 设置类页面的外壳：标题 + 说明 + 右上角操作固定在顶部，只有下面的内容区滚动。
@@ -18,22 +21,34 @@ export function SettingsPage({
   fill?: boolean;
   children: ReactNode;
 }) {
+  const mobileNav = useMobileNav();
   return (
-    <Flex vertical style={{ height: '100%', minHeight: 0 }}>
-      <Flex align="center" justify="space-between" gap={16} style={{ flex: 'none', padding: '24px 24px 16px' }}>
-        <div>
-          <Typography.Title level={4} style={{ margin: 0 }}>
-            {title}
-          </Typography.Title>
+    <Flex vertical className="settings-page" style={{ height: '100%', minHeight: 0 }}>
+      <Flex align="center" justify="space-between" gap={12} wrap className="settings-page-head" style={{ flex: 'none' }}>
+        <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+          <Flex align="center" gap={4}>
+            {mobileNav && (
+              <Button
+                type="text"
+                icon={<MenuOutlined style={{ fontSize: 18 }} />}
+                aria-label={t.layout.openNav}
+                onClick={mobileNav.openNav}
+                style={{ marginInlineStart: -8 }}
+              />
+            )}
+            <Typography.Title level={4} style={{ margin: 0 }}>
+              {title}
+            </Typography.Title>
+          </Flex>
           {description && <Typography.Text type="secondary">{description}</Typography.Text>}
         </div>
         {extra}
       </Flex>
       <div
+        className="settings-page-body"
         style={{
           flex: 1,
           minHeight: 0,
-          padding: '0 24px 24px',
           ...(fill ? { display: 'flex', flexDirection: 'column', overflow: 'hidden' } : { overflow: 'auto' }),
         }}
       >

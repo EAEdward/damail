@@ -111,11 +111,18 @@ export async function restoreMessageContent(message: Message, source: Buffer): P
     throw new ActionError(L('原始邮件标识已变化，请重新同步', 'The original Message-ID changed; sync the mailbox again'), 409);
   const { html, text, attachments } = messageBody(parsed);
   const rawPath = await storeRaw(message.accountId, source);
+  const listInfo = withBodyUnsubscribe(parseListHeaders(source), {
+    subject: message.subject,
+    inReplyTo: message.inReplyTo,
+    htmlBody: html,
+    textBody: text,
+  });
   const searchText = [
     message.subject,
     message.fromName,
     message.fromAddress,
     ...[...message.to, ...message.cc].flatMap((a) => [a.name, a.address]),
+    ...(listInfo.deliveredTo ?? []),
     attachments.map((a) => a.filename).join(' '),
     text,
   ].filter(Boolean).join('\n').slice(0, 30000);
@@ -131,7 +138,7 @@ export async function restoreMessageContent(message: Message, source: Buffer): P
       rawPath,
       size: source.length,
       truncated: false,
-      listInfo: withBodyUnsubscribe(parseListHeaders(source), { subject: message.subject, inReplyTo: message.inReplyTo, htmlBody: html, textBody: text }),
+      listInfo,
     }))
     .where(and(eq(messages.id, message.id), eq(messages.folderId, message.folderId), eq(messages.uid, message.uid)))
     .returning();
@@ -196,11 +203,13 @@ export async function ingestMessage(input: IncomingMessage): Promise<{ id: numbe
 
   const date = parsed?.date ?? (input.internalDate ? new Date(input.internalDate) : new Date());
   const snippet = collapse(text ?? '').slice(0, 200);
+  const listInfo = withBodyUnsubscribe(parseListHeaders(input.source), { subject, inReplyTo, htmlBody: html, textBody: text });
   const searchText = [
     subject,
     from?.name,
     from?.address,
     ...[...to, ...cc].flatMap((a) => [a.name, a.address]),
+    ...(listInfo.deliveredTo ?? []),
     attachments.map((a) => a.filename).join(' '),
     text,
   ]
@@ -238,7 +247,7 @@ export async function ingestMessage(input: IncomingMessage): Promise<{ id: numbe
       size: input.size ?? input.source.length,
       truncated: input.truncated ?? false,
       rawPath,
-      listInfo: withBodyUnsubscribe(parseListHeaders(input.source), { subject, inReplyTo, htmlBody: html, textBody: text }),
+      listInfo,
       searchText,
     };
     const [row] = await tx

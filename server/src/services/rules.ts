@@ -14,7 +14,7 @@ export const ENUM_FIELDS = ['category', 'priority'] as const;
 /** 标签：value 是标签 id（字符串），op 为 is（有这个标签）/ is_not */
 export const LABEL_FIELDS = ['label'] as const;
 export const BOOL_FIELDS = ['has_attachment', 'needs_reply', 'has_code', 'unread'] as const;
-export const ACTION_TYPES = ['mark_read', 'star', 'archive', 'trash', 'junk', 'move', 'notify', 'ai_reply'] as const;
+export const ACTION_TYPES = ['mark_read', 'star', 'archive', 'trash', 'junk', 'move', 'add_label', 'notify', 'ai_reply'] as const;
 /** 依赖 AI 分析结果的条件字段 */
 export const AI_FIELDS = new Set(['category', 'priority', 'needs_reply', 'has_code']);
 
@@ -55,11 +55,13 @@ const action = z
   .object({
     type: z.enum(ACTION_TYPES),
     folderId: z.number().int().optional(),
+    labelId: z.number().int().optional(),
     channelId: z.number().int().optional(),
     instruction: z.string().max(1000).optional(),
   })
   .superRefine((a, ctx) => {
     if (a.type === 'move' && !a.folderId) ctx.addIssue({ code: 'custom', message: L('移动动作需要选择文件夹', 'Choose a folder for the move action') });
+    if (a.type === 'add_label' && !a.labelId) ctx.addIssue({ code: 'custom', message: L('打标签动作需要选择标签', 'Choose a label for the add_label action') });
     if (a.type === 'notify' && !a.channelId) ctx.addIssue({ code: 'custom', message: L('通知动作需要选择渠道', 'Choose a channel for the notify action') });
   });
 
@@ -88,12 +90,28 @@ export type RuleInput = z.infer<typeof ruleInput>;
 /** labelIds：邮件现有的标签；knownLabels：还存在的标签（引用了已删除标签的条件一律不匹配） */
 type Ctx = { message: Message; insight: MessageInsight | null; labelIds?: number[]; knownLabels?: Set<number> };
 
+/** 汇总一封邮件在 To / Cc / 投递别名头（Delivered-To 等）中的所有收件地址（小写去重） */
+export function recipientAddressesOf(m: Pick<Message, 'to' | 'cc' | 'listInfo'>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (raw: string | undefined) => {
+    const addr = raw?.trim().toLowerCase();
+    if (!addr || seen.has(addr)) return;
+    seen.add(addr);
+    out.push(addr);
+  };
+  for (const a of m.to) push(a.address);
+  for (const a of m.cc) push(a.address);
+  for (const addr of m.listInfo?.deliveredTo ?? []) push(addr);
+  return out;
+}
+
 function textOf(field: string, m: Message): string {
   switch (field) {
     case 'from':
       return `${m.fromName ?? ''} ${m.fromAddress ?? ''}`;
     case 'to':
-      return [...m.to, ...m.cc].map((a) => `${a.name ?? ''} ${a.address ?? ''}`).join(' ');
+      return [...[...m.to, ...m.cc].map((a) => `${a.name ?? ''} ${a.address ?? ''}`), ...(m.listInfo?.deliveredTo ?? [])].join(' ');
     case 'subject':
       return m.subject;
     case 'body':
@@ -135,7 +153,12 @@ function testCondition(c: Rule['conditions'][number], { message: m, insight, lab
       const v = String(c.value ?? '').toLowerCase();
       if (c.op === 'contains') return text.includes(v);
       if (c.op === 'not_contains') return !text.includes(v);
-      if (c.op === 'equals') return text.trim() === v.trim() || (c.field === 'from' && m.fromAddress === v);
+      if (c.op === 'equals')
+        return (
+          text.trim() === v.trim() ||
+          (c.field === 'from' && (m.fromAddress ?? '').toLowerCase() === v.trim()) ||
+          (c.field === 'to' && recipientAddressesOf(m).includes(v.trim()))
+        );
       try {
         return new RegExp(String(c.value), 'i').test(textOf(c.field, m));
       } catch {

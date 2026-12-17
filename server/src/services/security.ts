@@ -290,6 +290,7 @@ export function guardInsight<T extends Pick<MessageInsight, 'priority' | 'needsR
     extracted: {
       ...insight.extracted,
       codes: [],
+      digest: null,
       actionItems: [L('不要点击邮件里的链接，自己打开官网登录核实', "Don't click links in this email; sign in through the official website yourself")],
     },
   };

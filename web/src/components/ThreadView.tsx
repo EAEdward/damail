@@ -7,6 +7,7 @@ import {
   DownloadOutlined,
   EditOutlined,
   EyeInvisibleOutlined,
+  MoreOutlined,
   PaperClipOutlined,
   RollbackOutlined,
   ShareAltOutlined,
@@ -17,7 +18,7 @@ import {
   WarningOutlined,
 } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, App, Button, Card, Empty, Flex, Spin, Tag, Tooltip, Typography, theme } from 'antd';
+import { Alert, App, Button, Card, Dropdown, Empty, Flex, Spin, Tag, Tooltip, Typography, theme } from 'antd';
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   api,
@@ -46,6 +47,7 @@ import { SecurityBanner } from './SecurityBanner';
 import { MessageLabels } from './Labels';
 import { MessageContextMenu, type MessageMenuTarget } from './MessageContextMenu';
 import { TranslationView, useMessageTranslation } from './Translation';
+import { useIsMobile } from '../lib/responsive';
 
 const DRAFT_STATUS_COLOR: Record<string, string> = {
   draft: 'default',
@@ -85,6 +87,7 @@ function MessageCard({
   onCompose,
   onContextMenu,
   needsReplyAction,
+  hideFooterActions,
 }: {
   message: MessageDetail;
   expanded: boolean;
@@ -92,6 +95,7 @@ function MessageCard({
   onCompose: (mode: ComposeMode) => void;
   onContextMenu: (e: ReactMouseEvent) => void;
   needsReplyAction?: { loading: boolean; setDismissed: (dismissed: boolean) => void };
+  hideFooterActions?: boolean;
 }) {
   const { token } = theme.useToken();
   const name = message.from.name || message.from.address || t.reader.unknownSender;
@@ -114,7 +118,7 @@ function MessageCard({
                   {name}
                 </Typography.Text>
                 <AddressPopover address={message.from.address} name={message.from.name}>
-                  <Typography.Text type="secondary" ellipsis style={{ fontSize: 12, minWidth: 0 }}>
+                  <Typography.Text type="secondary" ellipsis className="message-from-address" style={{ fontSize: 12, minWidth: 0 }}>
                     {message.from.address}
                   </Typography.Text>
                 </AddressPopover>
@@ -228,9 +232,9 @@ function MessageCard({
                   icon={<FileIcon filename={a.filename} contentType={a.contentType} />}
                   href={attachmentUrl(message.id, a.index)}
                   target="_blank"
-                  style={{ maxWidth: 280 }}
+                  style={{ maxWidth: '100%' }}
                 >
-                  <Typography.Text ellipsis style={{ maxWidth: 180 }}>
+                  <Typography.Text ellipsis style={{ minWidth: 0, maxWidth: 200 }}>
                     {a.filename ?? t.reader.attachment(a.index + 1)}
                   </Typography.Text>
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -240,19 +244,21 @@ function MessageCard({
               ))}
             </Flex>
           )}
-          <Flex gap={8} wrap style={{ marginTop: 16 }}>
-            <Button icon={<RollbackOutlined />} onClick={() => onCompose('reply')}>
-              {t.reader.reply}
-            </Button>
-            {message.to.length + message.cc.length > 1 && (
-              <Button icon={<TeamOutlined />} onClick={() => onCompose('replyAll')}>
-                {t.reader.replyAll}
+          {!hideFooterActions && (
+            <Flex gap={8} wrap style={{ marginTop: 16 }}>
+              <Button icon={<RollbackOutlined />} onClick={() => onCompose('reply')}>
+                {t.reader.reply}
               </Button>
-            )}
-            <Button icon={<ShareAltOutlined />} onClick={() => onCompose('forward')}>
-              {t.reader.forward}
-            </Button>
-          </Flex>
+              {message.to.length + message.cc.length > 1 && (
+                <Button icon={<TeamOutlined />} onClick={() => onCompose('replyAll')}>
+                  {t.reader.replyAll}
+                </Button>
+              )}
+              <Button icon={<ShareAltOutlined />} onClick={() => onCompose('forward')}>
+                {t.reader.forward}
+              </Button>
+            </Flex>
+          )}
         </div>
       )}
     </section>
@@ -311,6 +317,7 @@ export function ThreadView({
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
   const compose = useCompose();
+  const mobile = useIsMobile();
   const query = useQuery({
     queryKey: ['thread', threadId],
     queryFn: () => api<Thread>(`/api/v1/threads/${encodeURIComponent(threadId)}`),
@@ -423,14 +430,16 @@ export function ThreadView({
     if (ok) await act('delete', purgeIds, t.reader.deletedForever);
   };
   const starredIds = messages.filter((m) => m.flagged).map((m) => m.id);
+  const allExpanded = messages.every((m) => expanded.has(m.id));
 
-  return (
-    <div style={{ height: '100%', overflow: 'auto', background: token.colorBgContainer }}>
+  const scrollBody = (
+    <div className="reader-scroll" style={mobile ? { flex: 1, minHeight: 0, overflow: 'auto' } : { height: '100%', overflow: 'auto', background: token.colorBgContainer }}>
       <Flex
         align="center"
         gap={12}
+        className="reader-header"
         style={{
-          padding: onBack ? '10px 12px' : '14px 20px',
+          padding: onBack ? '6px 8px 6px 4px' : '14px 20px',
           position: 'sticky',
           top: 0,
           zIndex: 1,
@@ -438,12 +447,17 @@ export function ThreadView({
           borderBottom: `1px solid ${token.colorSplit}`,
         }}
       >
-        {onBack && <Button type="text" icon={<ArrowLeftOutlined />} onClick={onBack} aria-label={t.reader.backToList} />}
-        <Typography.Title level={4} style={{ margin: 0, flex: 1, minWidth: 0 }} ellipsis={{ tooltip: subject }}>
-          {subject || t.reader.noSubject}
-        </Typography.Title>
-        <Flex align="center" gap={2} className="reader-actions">
-          {messages.length > 1 && (
+        {onBack && <Button type="text" icon={<ArrowLeftOutlined style={{ fontSize: 18 }} />} onClick={onBack} aria-label={t.reader.backToList} style={{ width: 40, height: 40 }} />}
+        {/* 窄屏：顶栏只放返回和操作按钮，主题单独一行完整显示，不被按钮挤成几个字 */}
+        {onBack ? (
+          <div style={{ flex: 1 }} />
+        ) : (
+          <Typography.Title level={4} style={{ margin: 0, flex: 1, minWidth: 0 }} ellipsis={{ tooltip: subject }}>
+            {subject || t.reader.noSubject}
+          </Typography.Title>
+        )}
+        <Flex align="center" gap={2} className={`reader-actions${onBack ? ' compact' : ''}`}>
+          {!onBack && messages.length > 1 && (
             <Typography.Text type="secondary" style={{ marginRight: 4 }}>
               {t.reader.messageCount(messages.length)}
             </Typography.Text>
@@ -467,9 +481,11 @@ export function ThreadView({
               <Button type="text" icon={<DeleteOutlined />} loading={acting === 'trash'} onClick={() => act('trash', trashIds, t.reader.trashed)} />
             </Tooltip>
           )}
-          <Tooltip title={t.reader.markUnread}>
-            <Button type="text" icon={<EyeInvisibleOutlined />} loading={acting === 'unread'} onClick={() => act('unread', [last.id], t.reader.markedUnread)} />
-          </Tooltip>
+          {!mobile && (
+            <Tooltip title={t.reader.markUnread}>
+              <Button type="text" icon={<EyeInvisibleOutlined />} loading={acting === 'unread'} onClick={() => act('unread', [last.id], t.reader.markedUnread)} />
+            </Tooltip>
+          )}
           <Tooltip title={starred ? t.reader.unstar : t.reader.star}>
             <Button
               type="text"
@@ -478,16 +494,62 @@ export function ThreadView({
               onClick={() => (starred ? act('unstar', starredIds) : act('star', [last.id]))}
             />
           </Tooltip>
-          <Tooltip title={t.reader.downloadEml}>
-            <Button type="text" icon={<DownloadOutlined />} href={`/api/v1/messages/${last.id}/raw`} />
-          </Tooltip>
+          {mobile ? (
+            <Dropdown
+              trigger={['click']}
+              placement="bottomRight"
+              menu={{
+                items: [
+                  { key: 'unread', icon: <EyeInvisibleOutlined />, label: t.reader.markUnread },
+                  ...(messages.length > 1
+                    ? [{ key: 'expand', label: allExpanded ? t.reader.ctx.collapseAll : t.reader.ctx.expandAll }]
+                    : []),
+                  {
+                    key: 'raw',
+                    icon: <DownloadOutlined />,
+                    label: (
+                      <a href={`/api/v1/messages/${last.id}/raw`} style={{ color: 'inherit' }}>
+                        {t.reader.downloadEml}
+                      </a>
+                    ),
+                  },
+                ],
+                onClick: ({ key }) => {
+                  if (key === 'unread') void act('unread', [last.id], t.reader.markedUnread);
+                  else if (key === 'expand') setExpanded(new Set(allExpanded ? [] : messages.map((m) => m.id)));
+                },
+              }}
+            >
+              <Button type="text" icon={<MoreOutlined />} aria-label={t.layout.moreActions} />
+            </Dropdown>
+          ) : (
+            <Tooltip title={t.reader.downloadEml}>
+              <Button type="text" icon={<DownloadOutlined />} href={`/api/v1/messages/${last.id}/raw`} />
+            </Tooltip>
+          )}
         </Flex>
       </Flex>
-      <div style={{ padding: onBack ? '4px 8px 16px' : '8px 20px 24px', maxWidth: 960, margin: '0 auto' }}>
+      {onBack && (
+        <div className="reader-subject">
+          <Typography.Title level={4} style={{ margin: 0 }}>
+            {subject || t.reader.noSubject}
+          </Typography.Title>
+          {messages.length > 1 && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {t.reader.messageCount(messages.length)}
+            </Typography.Text>
+          )}
+        </div>
+      )}
+      <div
+        className={onBack ? 'reader-body narrow' : 'reader-body'}
+        style={{ padding: onBack ? (mobile ? '0 12px 16px' : '0 12px calc(24px + env(safe-area-inset-bottom))') : '8px 20px 24px', maxWidth: 960, margin: '0 auto' }}
+      >
         {messages.map((m) => (
           <MessageCard
             key={m.id}
             message={m}
+            hideFooterActions={mobile && messages.length === 1}
             onCompose={(mode) => compose({ mode, sourceMessageId: m.id })}
             needsReplyAction={{ loading: acting === `reply:${m.id}`, setDismissed: (d) => void setReplyDismissed(m.id, d) }}
             onContextMenu={(e) => {
@@ -513,7 +575,7 @@ export function ThreadView({
         onClose={closeMsgMenu}
         inTrash={inTrash}
         count={messages.length}
-        allExpanded={messages.every((m) => expanded.has(m.id))}
+        allExpanded={allExpanded}
         onExpandAll={(open) => setExpanded(new Set(open ? messages.map((m) => m.id) : []))}
         act={act}
         onPurge={async (m) => {
@@ -529,6 +591,27 @@ export function ThreadView({
           else if (await act('delete', [m.id])) message.success(t.reader.deletedForever);
         }}
       />
+    </div>
+  );
+
+  if (!mobile) return scrollBody;
+
+  return (
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: token.colorBgContainer }}>
+      {scrollBody}
+      <div className="reader-mobile-foot">
+        <Button type="primary" icon={<RollbackOutlined />} onClick={() => compose({ mode: 'reply', sourceMessageId: last.id })}>
+          {t.reader.reply}
+        </Button>
+        {last.to.length + last.cc.length > 1 && (
+          <Button icon={<TeamOutlined />} onClick={() => compose({ mode: 'replyAll', sourceMessageId: last.id })}>
+            {t.reader.replyAll}
+          </Button>
+        )}
+        <Button icon={<ShareAltOutlined />} onClick={() => compose({ mode: 'forward', sourceMessageId: last.id })}>
+          {t.reader.forward}
+        </Button>
+      </div>
     </div>
   );
 }

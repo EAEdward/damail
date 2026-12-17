@@ -125,6 +125,20 @@ export function accountIconDomain(a: { provider: string; email: string }) {
   return PROVIDER_ICON[a.provider] ?? (a.email.split('@')[1]?.toLowerCase() || null);
 }
 
+/** 邮箱账户下的全部收发邮箱地址（主邮箱 + 已配置别名，按大小写去重） */
+export function accountAddresses(a: { email: string; aliases?: { email: string }[] }): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [a.email, ...(a.aliases ?? []).map((x) => x.email)]) {
+    const addr = raw.trim();
+    const lower = addr.toLowerCase();
+    if (!addr || seen.has(lower)) continue;
+    seen.add(lower);
+    out.push(addr);
+  }
+  return out;
+}
+
 /** 按当前时间问候：夜深了 / 早上好 / 中午好 / 下午好 / 晚上好 */
 export function greeting() {
   const h = new Date().getHours();

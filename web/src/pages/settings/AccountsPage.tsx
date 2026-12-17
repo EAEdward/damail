@@ -1,12 +1,14 @@
 import { DeleteOutlined, EditOutlined, FolderOutlined, KeyOutlined, PlusOutlined, SignatureOutlined, SyncOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Drawer, Flex, Popconfirm, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
+import { App, Button, Drawer, Empty, Flex, Popconfirm, Skeleton, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
 import { useEffect, useState } from 'react';
+import { SenderAvatar } from '../../components/SenderAvatar';
 import { SignatureModal } from '../../components/SignatureModal';
 import { useSearchParams } from 'react-router';
 import { api, type Account, type AccountSummary, type Folder } from '../../api';
 import { useAccounts, useFolders } from '../../hooks/data';
-import { folderLabel, fromNow, sortFolders } from '../../lib/format';
+import { accountIconDomain, colorFor, folderLabel, fromNow, sortFolders } from '../../lib/format';
+import { useIsMobile } from '../../lib/responsive';
 import { AccountForm, minutes, useSyncDefaults } from './AccountForm';
 import { oauthProviderOf, startOAuth, useOAuthChannel } from './OAuth';
 import { TableFill } from '../../components/TableFill';
@@ -64,6 +66,7 @@ function FoldersDrawer({ account, onClose }: { account: Account | null; onClose:
 export function AccountsPage() {
   const { message } = App.useApp();
   const qc = useQueryClient();
+  const mobile = useIsMobile();
   const [params, setParams] = useSearchParams();
   const summaries = useAccounts();
   const accounts = useQuery({ queryKey: ['admin-accounts'], queryFn: () => api<Account[]>('/api/admin/accounts') });
@@ -107,6 +110,66 @@ export function AccountsPage() {
     }
   };
 
+  const renderStatus = (a: Account) => {
+    const s = statusOf(a.id);
+    const status = s?.status ?? a.status;
+    const tag = (
+      <Tag color={STATUS_COLOR[status]} icon={s?.status === 'syncing' ? <SyncOutlined spin /> : undefined}>
+        {t.layout.accountStatus[status]}
+      </Tag>
+    );
+    const err = s?.lastError ?? a.lastError;
+    return err ? <Tooltip title={err}>{tag}</Tooltip> : tag;
+  };
+
+  const renderActions = (a: Account) => (
+    <Space size={0}>
+      <Tooltip title={t.accounts.syncNow}>
+        <Button
+          type="text"
+          icon={<SyncOutlined />}
+          disabled={!a.enabled}
+          onClick={() => run(() => api(`/api/admin/accounts/${a.id}/sync`, { method: 'POST' }), t.accounts.syncStarted)}
+        />
+      </Tooltip>
+      {a.authType === 'oauth2' && (
+        <Tooltip title={t.accounts.reauthorize}>
+          <Button type="text" icon={<KeyOutlined />} onClick={() => startOAuth(oauthProviderOf(a), a.id)} aria-label={t.accounts.reauthorize} />
+        </Tooltip>
+      )}
+      <Tooltip title={t.accounts.syncFolders}>
+        <Button type="text" icon={<FolderOutlined />} onClick={() => setFoldersOf(a)} />
+      </Tooltip>
+      <Tooltip title={a.signatureHtml ? t.compose.editSignature : t.compose.addSignature}>
+        <Button
+          type="text"
+          icon={<SignatureOutlined />}
+          aria-label={a.signatureHtml ? t.compose.editSignature : t.compose.addSignature}
+          onClick={() => setSignatureOf(a)}
+        />
+      </Tooltip>
+      <Tooltip title={t.common.edit}>
+        <Button
+          type="text"
+          icon={<EditOutlined />}
+          onClick={() => {
+            setEditing(a);
+            setFormOpen(true);
+          }}
+        />
+      </Tooltip>
+      <Popconfirm
+        title={t.accounts.deleteTitle}
+        description={t.accounts.deleteDesc}
+        okText={t.common.delete}
+        okButtonProps={{ danger: true }}
+        onConfirm={() => run(() => api(`/api/admin/accounts/${a.id}`, { method: 'DELETE' }), t.common.deleted)}
+      >
+        <Button type="text" danger icon={<DeleteOutlined />} />
+      </Popconfirm>
+    </Space>
+  );
+
   return (
     <div style={{ padding: 24, height: '100%', overflow: 'auto', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
       <Flex align="center" justify="space-between" style={{ marginBottom: 16 }} gap={16} wrap>
@@ -127,6 +190,63 @@ export function AccountsPage() {
           {t.accounts.add}
         </Button>
       </Flex>
+      {mobile ? (
+        <div className="mobile-card-list" style={{ flex: 1, overflow: 'auto' }}>
+          {accounts.isPending ? (
+            <Skeleton active />
+          ) : !accounts.data?.length ? (
+            <Empty description={t.mail.noAccounts} style={{ marginTop: 32 }} />
+          ) : (
+            accounts.data.map((a) => {
+              const s = statusOf(a.id);
+              const err = s?.lastError ?? a.lastError;
+              const summaryLike = s ?? ({ id: a.id, email: a.email } as AccountSummary);
+              return (
+                <div key={a.id} className="mobile-item-card">
+                  <Flex align="center" gap={10}>
+                    <SenderAvatar
+                      address={a.email}
+                      name={a.name}
+                      size={34}
+                      iconDomain={accountIconDomain(summaryLike)}
+                      color={a.color ?? colorFor(a.id)}
+                      text={a.name.trim().slice(0, 1).toUpperCase()}
+                    />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <Flex align="center" gap={6}>
+                        <Typography.Text strong ellipsis>
+                          {a.name}
+                        </Typography.Text>
+                        {a.authType === 'oauth2' && (
+                          <Tag color="blue" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                            OAuth
+                          </Tag>
+                        )}
+                      </Flex>
+                      <Typography.Text type="secondary" ellipsis style={{ display: 'block', fontSize: 12 }}>
+                        {a.email}
+                      </Typography.Text>
+                    </div>
+                    <Switch size="small" checked={a.enabled} onChange={(enabled) => run(() => api(`/api/admin/accounts/${a.id}`, { method: 'PATCH', body: { enabled } }))} />
+                  </Flex>
+                  <Flex align="center" gap={8} wrap style={{ marginTop: 8 }}>
+                    {renderStatus(a)}
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {s?.messageCount ?? '—'} · {fromNow(s?.lastSyncAt ?? a.lastSyncAt)}
+                    </Typography.Text>
+                  </Flex>
+                  {err && (
+                    <Typography.Text type="danger" style={{ display: 'block', fontSize: 12, marginTop: 6 }}>
+                      {err}
+                    </Typography.Text>
+                  )}
+                  <div className="mobile-item-card-actions">{renderActions(a)}</div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      ) : (
       <TableFill>
         {(y) => (
           <Table<Account>
@@ -176,17 +296,7 @@ export function AccountsPage() {
               {
                 title: t.accounts.status,
                 width: 100,
-                render: (_, a) => {
-                  const s = statusOf(a.id);
-                  const status = s?.status ?? a.status;
-                  const tag = (
-                    <Tag color={STATUS_COLOR[status]} icon={s?.status === 'syncing' ? <SyncOutlined spin /> : undefined}>
-                      {t.layout.accountStatus[status]}
-                    </Tag>
-                  );
-                  const err = s?.lastError ?? a.lastError;
-                  return err ? <Tooltip title={err}>{tag}</Tooltip> : tag;
-                },
+                render: (_, a) => renderStatus(a),
               },
               { title: t.accounts.messageCount, width: 90, onHeaderCell: noWrap, render: (_, a) => statusOf(a.id)?.messageCount ?? '—' },
               { title: t.accounts.lastSync, width: 110, onHeaderCell: noWrap, render: (_, a) => fromNow(statusOf(a.id)?.lastSyncAt ?? a.lastSyncAt) },
@@ -227,58 +337,13 @@ export function AccountsPage() {
                 // OAuth 邮箱多一个「重新授权」，6 个按钮
                 width: 208,
                 fixed: 'end',
-                render: (_, a) => (
-                  <Space size={0}>
-                    <Tooltip title={t.accounts.syncNow}>
-                      <Button
-                        type="text"
-                        icon={<SyncOutlined />}
-                        disabled={!a.enabled}
-                        onClick={() => run(() => api(`/api/admin/accounts/${a.id}/sync`, { method: 'POST' }), t.accounts.syncStarted)}
-                      />
-                    </Tooltip>
-                    {a.authType === 'oauth2' && (
-                      <Tooltip title={t.accounts.reauthorize}>
-                        <Button type="text" icon={<KeyOutlined />} onClick={() => startOAuth(oauthProviderOf(a), a.id)} aria-label={t.accounts.reauthorize} />
-                      </Tooltip>
-                    )}
-                    <Tooltip title={t.accounts.syncFolders}>
-                      <Button type="text" icon={<FolderOutlined />} onClick={() => setFoldersOf(a)} />
-                    </Tooltip>
-                    <Tooltip title={a.signatureHtml ? t.compose.editSignature : t.compose.addSignature}>
-                      <Button
-                        type="text"
-                        icon={<SignatureOutlined />}
-                        aria-label={a.signatureHtml ? t.compose.editSignature : t.compose.addSignature}
-                        onClick={() => setSignatureOf(a)}
-                      />
-                    </Tooltip>
-                    <Tooltip title={t.common.edit}>
-                      <Button
-                        type="text"
-                        icon={<EditOutlined />}
-                        onClick={() => {
-                          setEditing(a);
-                          setFormOpen(true);
-                        }}
-                      />
-                    </Tooltip>
-                    <Popconfirm
-                      title={t.accounts.deleteTitle}
-                      description={t.accounts.deleteDesc}
-                      okText={t.common.delete}
-                      okButtonProps={{ danger: true }}
-                      onConfirm={() => run(() => api(`/api/admin/accounts/${a.id}`, { method: 'DELETE' }), t.common.deleted)}
-                    >
-                      <Button type="text" danger icon={<DeleteOutlined />} />
-                    </Popconfirm>
-                  </Space>
-                ),
+                render: (_, a) => renderActions(a),
               },
             ]}
           />
         )}
       </TableFill>
+      )}
       <AccountForm open={formOpen} account={editing} onClose={() => setFormOpen(false)} />
       <FoldersDrawer account={foldersOf} onClose={() => setFoldersOf(null)} />
       <SignatureModal account={signatureOf} open={!!signatureOf} onClose={() => setSignatureOf(null)} />

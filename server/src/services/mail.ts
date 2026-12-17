@@ -87,7 +87,10 @@ async function buildFilters(opts: ListOptions): Promise<SQL[]> {
   for (const t of q.terms) conds.push(sql`${messages.searchText} ILIKE ${like(t)}`);
   for (const t of q.excludes) conds.push(sql`${messages.searchText} NOT ILIKE ${like(t)}`);
   for (const v of q.from) conds.push(sql`(${messages.fromAddress} ILIKE ${like(v)} OR ${messages.fromName} ILIKE ${like(v)})`);
-  for (const v of q.to) conds.push(sql`(${messages.to}::text ILIKE ${like(v)} OR ${messages.cc}::text ILIKE ${like(v)})`);
+  for (const v of q.to)
+    conds.push(
+      sql`(${messages.to}::text ILIKE ${like(v)} OR ${messages.cc}::text ILIKE ${like(v)} OR coalesce(${messages.listInfo}->'deliveredTo', '[]'::jsonb)::text ILIKE ${like(v)})`,
+    );
   for (const v of q.subject) conds.push(sql`${messages.subject} ILIKE ${like(v)}`);
   for (const v of q.account) {
     conds.push(
@@ -403,13 +406,14 @@ function briefInsight(i: MessageInsight | null) {
 function fullInsight(i: MessageInsight | null) {
   if (!i) return null;
   const dismissed = Boolean(i.replyDismissedAt);
+  const { digest: _digest, ...extracted } = i.extracted;
   return {
     category: i.category,
     priority: i.priority,
     summary: i.summary,
     needsReply: i.needsReply && !dismissed,
     replyDismissed: i.needsReply && dismissed,
-    extracted: i.extracted,
+    extracted,
     model: i.model,
     createdAt: i.createdAt,
   };

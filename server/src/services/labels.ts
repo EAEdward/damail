@@ -161,7 +161,9 @@ export async function rulesUsingLabel(id: number) {
   return db
     .select({ id: rules.id, name: rules.name })
     .from(rules)
-    .where(sql`${rules.conditions} @> ${JSON.stringify([{ field: 'label', value: String(id) }])}::jsonb`);
+    .where(
+      sql`${rules.conditions} @> ${JSON.stringify([{ field: 'label', value: String(id) }])}::jsonb OR ${rules.actions} @> ${JSON.stringify([{ type: 'add_label', labelId: id }])}::jsonb`,
+    );
 }
 
 export async function allLabelIds() {
@@ -205,6 +207,14 @@ export async function labelsForThreads(threadIds: string[], scope: Scope): Promi
   `);
   for (const { thread_id, ...l } of rows.rows) out.set(thread_id, [...(out.get(thread_id) ?? []), brief(l)]);
   return out;
+}
+
+/** 规则动作打标签：标签不存在时返回 false；已有记录（含手动移除 removed=true）则尊重现状不覆盖 */
+export async function addRuleLabel(messageId: number, labelId: number): Promise<boolean> {
+  const [label] = await db.select({ id: labels.id }).from(labels).where(eq(labels.id, labelId)).limit(1);
+  if (!label) return false;
+  await db.insert(messageLabels).values({ messageId, labelId, source: 'manual', removed: false }).onConflictDoNothing();
+  return true;
 }
 
 /** 规则用：这封邮件现在有的标签 id */

@@ -23,6 +23,7 @@ import { InsightTags } from './Insight';
 import { LabelTags } from './Labels';
 import { SenderAvatar } from './SenderAvatar';
 import { ThreadContextMenu, type ThreadMenuTarget } from './ThreadContextMenu';
+import { isTouchDevice, useIsMobile } from '../lib/responsive';
 
 type Props = {
   view: string;
@@ -51,15 +52,15 @@ function canFilterUnread(view: string, accountId: string | null, folderId: strin
 
 type Page = { items: ThreadSummary[]; nextCursor: string | null };
 
-function useElementHeight<T extends HTMLElement>() {
+function useElementHeight<T extends HTMLElement>(enabled = true) {
   const ref = useRef<T>(null);
   const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
-    if (!ref.current) return;
+    if (!enabled || !ref.current) return;
     const ro = new ResizeObserver(([entry]) => setHeight(Math.floor(entry!.contentRect.height)));
     ro.observe(ref.current);
     return () => ro.disconnect();
-  }, []);
+  }, [enabled]);
   return [ref, height] as const;
 }
 
@@ -67,9 +68,12 @@ export function ThreadList({ view, accountId, folderId, inTrash, inJunk, q, sele
   const { token } = theme.useToken();
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
+  const mobile = useIsMobile();
+  const touch = useMemo(isTouchDevice, []);
+  const useVirtual = !touch && !mobile;
   const accounts = useAccounts();
   const folders = useFolders();
-  const [boxRef, height] = useElementHeight<HTMLDivElement>();
+  const [boxRef, height] = useElementHeight<HTMLDivElement>(useVirtual);
   const multiAccount = (accounts.data?.length ?? 0) > 1;
   const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
 
@@ -278,7 +282,34 @@ export function ThreadList({ view, accountId, folderId, inTrash, inJunk, q, sele
     anchor.current = list[end]?.threadId ?? anchor.current;
   };
 
+  // ---- 触屏长按：选中这一行进入多选（相当于桌面上点头像） ----
+  const press = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const cancelPress = () => {
+    if (press.current) window.clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  // 长按刚触发过：随后的 click / contextmenu 不再打开会话或弹出菜单
+  const pressed = useRef(false);
+  const startPress = (e: React.PointerEvent, threadId: string) => {
+    if (e.pointerType !== 'touch') return;
+    cancelPress();
+    pressed.current = false;
+    const timer = window.setTimeout(() => {
+      press.current = null;
+      pressed.current = true;
+      navigator.vibrate?.(10);
+      toggle(threadId, false);
+    }, 450);
+    press.current = { timer, x: e.clientX, y: e.clientY };
+  };
+  const movePress = (e: React.PointerEvent) => {
+    const p = press.current;
+    if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) cancelPress();
+  };
+  useEffect(() => cancelPress, []);
+
   const startDrag = (e: React.PointerEvent, threadId: string) => {
+    startPress(e, threadId);
     if (e.button !== 0 || e.pointerType !== 'mouse' || e.shiftKey || e.metaKey || e.ctrlKey) return;
     const start = indexById.get(threadId);
     if (start === undefined) return;
@@ -339,6 +370,7 @@ export function ThreadList({ view, accountId, folderId, inTrash, inJunk, q, sele
 
   const onScroll = (e: React.UIEvent<HTMLElement>) => {
     const el = e.currentTarget;
+    cancelPress();
     if (menu) setMenu(null);
     scrollTop.current = el.scrollTop;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 300 && query.hasNextPage && !query.isFetchingNextPage) {
@@ -351,12 +383,26 @@ export function ThreadList({ view, accountId, folderId, inTrash, inJunk, q, sele
     const isChecked = checked.has(th.threadId);
     return (
       <div
-        className={`thread-item${th.threadId === selected ? ' active' : ''}${isChecked ? ' checked' : ''}${th.threadId === menuTarget ? ' context' : ''}${th === items[0] ? ' first' : ''}${th === items.at(-1) ? ' last' : ''}`}
+        className={`thread-item${th.unread ? ' unread' : ''}${th.threadId === selected ? ' active' : ''}${isChecked ? ' checked' : ''}${th.threadId === menuTarget ? ' context' : ''}${th === items[0] ? ' first' : ''}${th === items.at(-1) ? ' last' : ''}`}
         data-index={indexById.get(th.threadId)}
         onPointerDown={(e) => startDrag(e, th.threadId)}
-        onContextMenu={(e) => openMenu(e, th)}
+        onPointerMove={movePress}
+        onPointerUp={cancelPress}
+        onPointerCancel={cancelPress}
+        onContextMenu={(e) => {
+          // 触屏长按已经用来多选，不再弹出右键菜单
+          if (touch && (pressed.current || press.current)) {
+            e.preventDefault();
+            return;
+          }
+          openMenu(e, th);
+        }}
         onClick={(e) => {
           if (suppressClick.current) return;
+          if (pressed.current) {
+            pressed.current = false;
+            return;
+          }
           // 已经在多选时，点击整行等于勾选，避免误打开
           if (checked.size && !e.metaKey && !e.ctrlKey) return toggle(th.threadId, e.shiftKey);
           if (e.metaKey || e.ctrlKey || e.shiftKey) return toggle(th.threadId, e.shiftKey);
@@ -383,46 +429,94 @@ export function ThreadList({ view, accountId, folderId, inTrash, inJunk, q, sele
           )}
         </button>
         <div className="thread-body">
-          <div className="line">
-            {th.unread ? <span className="unread-dot" /> : <span style={{ width: 8, flex: 'none' }} />}
-            <Typography.Text strong={th.unread} className="ellipsis" style={{ flex: 1 }}>
-              {sender}
-            </Typography.Text>
-            {th.messageCount > 1 && <Typography.Text type="secondary">{th.messageCount}</Typography.Text>}
-            {th.hasAttachments && <PaperClipOutlined style={{ color: token.colorTextSecondary }} />}
-            {th.flagged && <StarFilled style={{ color: token.colorWarning }} />}
-            <Typography.Text type="secondary" style={{ fontSize: 12, flex: 'none' }}>
-              {shortDate(th.lastDate)}
-            </Typography.Text>
-          </div>
-          <div className="line" style={{ paddingLeft: 14, marginTop: 2 }}>
-            <Typography.Text strong={th.unread} className="ellipsis thread-subject">
-              {th.subject || t.threads.noSubject}
-            </Typography.Text>
-            <span className="thread-tags">
-              <InsightTags insight={th.insight} risk={th.risk} />
-              <LabelTags labels={th.labels} />
-              {multiAccount &&
-                th.accountIds.map((id) => {
-                  const acc = accountById.get(id);
-                  return acc ? (
-                    <span key={id} className="thread-account" title={acc.email}>
-                      <i style={{ background: acc.color ?? colorFor(acc.id) }} />
-                      <span>{acc.name}</span>
-                    </span>
-                  ) : null;
-                })}
-            </span>
-          </div>
-          <div className="line" style={{ paddingLeft: 14, marginTop: 2 }}>
-            {th.waiting ? (
-              <WaitingLine waiting={th.waiting} />
-            ) : (
-              <Typography.Text type="secondary" className="ellipsis" style={{ fontSize: 13 }}>
-                {th.snippet || ' '}
-              </Typography.Text>
-            )}
-          </div>
+          {mobile ? (
+            <>
+              <div className="line">
+                <Typography.Text strong={th.unread} className="ellipsis" style={{ flex: 1 }}>
+                  {sender}
+                </Typography.Text>
+                {th.messageCount > 1 && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{th.messageCount}</Typography.Text>}
+                {th.hasAttachments && <PaperClipOutlined style={{ color: token.colorTextSecondary }} />}
+                {th.flagged && <StarFilled style={{ color: token.colorWarning }} />}
+                <Typography.Text type="secondary" style={{ fontSize: 12, flex: 'none' }}>
+                  {shortDate(th.lastDate)}
+                </Typography.Text>
+              </div>
+              <div className="line" style={{ marginTop: 2 }}>
+                <Typography.Text strong={th.unread} className="ellipsis thread-subject-mobile">
+                  {th.subject || t.threads.noSubject}
+                </Typography.Text>
+              </div>
+              <div className="line" style={{ marginTop: 2 }}>
+                {th.waiting ? (
+                  <WaitingLine waiting={th.waiting} />
+                ) : (
+                  <Typography.Text type="secondary" className="ellipsis" style={{ fontSize: 13 }}>
+                    {th.snippet || ' '}
+                  </Typography.Text>
+                )}
+              </div>
+              {(Boolean(th.insight?.category || th.insight?.needsReply || th.risk) || th.labels.length > 0 || (multiAccount && th.accountIds.length > 0)) && (
+                <div className="thread-tags thread-tags-mobile" style={{ marginTop: 4 }}>
+                  <InsightTags insight={th.insight} risk={th.risk} />
+                  <LabelTags labels={th.labels} />
+                  {multiAccount &&
+                    th.accountIds.map((id) => {
+                      const acc = accountById.get(id);
+                      return acc ? (
+                        <span key={id} className="thread-account" title={acc.email}>
+                          <i style={{ background: acc.color ?? colorFor(acc.id) }} />
+                          <span>{acc.name}</span>
+                        </span>
+                      ) : null;
+                    })}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="line">
+                {th.unread ? <span className="unread-dot" /> : <span style={{ width: 8, flex: 'none' }} />}
+                <Typography.Text strong={th.unread} className="ellipsis" style={{ flex: 1 }}>
+                  {sender}
+                </Typography.Text>
+                {th.messageCount > 1 && <Typography.Text type="secondary">{th.messageCount}</Typography.Text>}
+                {th.hasAttachments && <PaperClipOutlined style={{ color: token.colorTextSecondary }} />}
+                {th.flagged && <StarFilled style={{ color: token.colorWarning }} />}
+                <Typography.Text type="secondary" style={{ fontSize: 12, flex: 'none' }}>
+                  {shortDate(th.lastDate)}
+                </Typography.Text>
+              </div>
+              <div className="line" style={{ paddingLeft: 14, marginTop: 2 }}>
+                <Typography.Text strong={th.unread} className="ellipsis thread-subject">
+                  {th.subject || t.threads.noSubject}
+                </Typography.Text>
+                <span className="thread-tags">
+                  <InsightTags insight={th.insight} risk={th.risk} />
+                  <LabelTags labels={th.labels} />
+                  {multiAccount &&
+                    th.accountIds.map((id) => {
+                      const acc = accountById.get(id);
+                      return acc ? (
+                        <span key={id} className="thread-account" title={acc.email}>
+                          <i style={{ background: acc.color ?? colorFor(acc.id) }} />
+                          <span>{acc.name}</span>
+                        </span>
+                      ) : null;
+                    })}
+                </span>
+              </div>
+              <div className="line" style={{ paddingLeft: 14, marginTop: 2 }}>
+                {th.waiting ? (
+                  <WaitingLine waiting={th.waiting} />
+                ) : (
+                  <Typography.Text type="secondary" className="ellipsis" style={{ fontSize: 13 }}>
+                    {th.snippet || ' '}
+                  </Typography.Text>
+                )}
+              </div>
+            </>
+          )}
         </div>
       </div>
     );
@@ -443,16 +537,16 @@ export function ThreadList({ view, accountId, folderId, inTrash, inJunk, q, sele
     </Tooltip>
   );
 
-  // 只看未读时即使没有结果也要显示顶栏，否则切不回「全部」
-  const toolbar = (items.length > 0 || unread) && (
+  // 手机上只在多选态显示工具栏（常态把空间让给邮件）；桌面保留顶部筛选与同步栏
+  const toolbar = (checked.size > 0 || (!mobile && (items.length > 0 || unread))) && (
     <Flex
       align="center"
       gap={8}
+      className={`thread-toolbar${checked.size ? ' is-checked' : ''}`}
       style={{
         height: 40,
         padding: '0 10px 0 13px',
         borderBottom: `1px solid ${token.colorSplit}`,
-        background: checked.size ? token.colorPrimaryBg : undefined,
         flex: 'none',
       }}
     >
@@ -484,7 +578,7 @@ export function ThreadList({ view, accountId, folderId, inTrash, inJunk, q, sele
         <>
           <Typography.Text type="secondary" ellipsis style={{ fontSize: 12, flex: 1, minWidth: 0 }}>
             {query.hasNextPage ? t.threads.loaded(items.length) : t.threads.total(items.length)}
-            {items.length > 0 && ` · ${t.threads.dragHint}`}
+            {items.length > 0 && !touch && ` · ${t.threads.dragHint}`}
           </Typography.Text>
           {filterable && (
             <Segmented
@@ -555,15 +649,16 @@ export function ThreadList({ view, accountId, folderId, inTrash, inJunk, q, sele
             </Empty>
           </Flex>
         ) : (
-          height > 0 && (
+          (!useVirtual || height > 0) && (
             <Listy<ThreadSummary>
               ref={listRef}
               key={listKey}
-              virtual
-              height={height}
+              virtual={useVirtual}
+              height={useVirtual ? height : undefined}
               items={items}
               rowKey="threadId"
               classNames={{ item: 'thread-row' }}
+              styles={useVirtual ? undefined : { root: { height: '100%', maxHeight: '100%', overflowY: 'auto' } }}
               itemRender={renderItem}
               onScroll={onScroll}
             />

@@ -23,14 +23,46 @@ import { isIgnoredSender, isIgnoredSql } from './contacts.js';
 import { createDraft, ownAddresses, submitDraft, updateDraft } from './drafts.js';
 import { DeferredError, enqueue, registerJob, RetryableError } from './jobs.js';
 import { appUrl, notifyChannel, type EventName, type Notice } from './notify.js';
-import { listRules, ruleMatches } from './rules.js';
-import { allLabelIds, applyAiLabels, messageLabelIds, promptLabels } from './labels.js';
+import { listRules, recipientAddressesOf, ruleMatches } from './rules.js';
+import { addRuleLabel, allLabelIds, applyAiLabels, messageLabelIds, promptLabels } from './labels.js';
 import { aiSecurityFacts, ensureSecurity, guardInsight, resolveFor, SAFE_REPORT } from './security.js';
 import type { ResolvedSecurity, SecurityReport, SecurityVerdict } from '../lib/phishing.js';
 
 const ALL = { accountIds: null };
 
-/** mailbox 是收到这封邮件的邮箱地址：接了多个邮箱时，靠它分辨是哪个邮箱收到的 */
+/** 解析这封邮件实际命中的邮箱地址（优先已配置的别名和 +tag 子地址，否则回退账户主邮箱） */
+export function resolveMatchedMailbox(
+  m: Pick<Message, 'to' | 'cc' | 'listInfo'>,
+  acc: { email: string; aliases?: { email: string }[] } | undefined,
+): string | undefined {
+  if (!acc) return undefined;
+  const primaryLower = acc.email.trim().toLowerCase();
+  const aliasMap = new Map<string, string>();
+  for (const a of acc.aliases ?? []) {
+    const lower = a.email?.trim().toLowerCase();
+    if (lower && lower !== primaryLower && !aliasMap.has(lower)) aliasMap.set(lower, a.email.trim());
+  }
+  const addrs = recipientAddressesOf(m);
+  for (const addr of addrs) {
+    const matched = aliasMap.get(addr);
+    if (matched) return matched;
+  }
+  // 支持 +tag 子地址（如 Gmail / 各类支持 plus addressing 的邮局）
+  const bases = [acc.email, ...(acc.aliases ?? []).map((a) => a.email)].filter(Boolean);
+  for (const base of bases) {
+    const at = base.indexOf('@');
+    if (at <= 0) continue;
+    const local = base.slice(0, at).split('+')[0]!.toLowerCase();
+    const domain = base.slice(at + 1).toLowerCase();
+    const prefix = `${local}+`;
+    const suffix = `@${domain}`;
+    const plusHit = addrs.find((addr) => addr.startsWith(prefix) && addr.endsWith(suffix));
+    if (plusHit) return plusHit;
+  }
+  return acc.email;
+}
+
+/** mailbox 是收到这封邮件的邮箱地址：接了多个邮箱时，靠它分辨是哪个邮箱（或别名）收到的 */
 function messageNotice(m: Message, insight: MessageInsight | null, event: EventName, mailbox: string | undefined, security?: SecurityVerdict): Notice {
   const from = m.fromName || m.fromAddress || L('未知发件人', 'Unknown sender');
   const code = insight?.extracted.codes[0];
@@ -53,18 +85,22 @@ function messageNotice(m: Message, insight: MessageInsight | null, event: EventN
       threadId: m.threadId,
       accountId: m.accountId,
       mailbox,
+      ...(security ? { security } : {}),
       from: { name: m.fromName, address: m.fromAddress },
       subject: m.subject,
       date: m.date.toISOString(),
       ...(insight
-        ? {
-            category: insight.category,
-            categoryLabel: categoryLabel(insight.category),
-            priority: insight.priority,
-            summary: insight.summary,
-            needsReply: insight.needsReply && !insight.replyDismissedAt,
-            extracted: insight.extracted,
-          }
+        ? (() => {
+            const { digest: _digest, ...publicExtracted } = insight.extracted;
+            return {
+              category: insight.category,
+              categoryLabel: categoryLabel(insight.category),
+              priority: insight.priority,
+              summary: insight.summary,
+              needsReply: insight.needsReply && !insight.replyDismissedAt,
+              extracted: publicExtracted,
+            };
+          })()
         : {}),
     },
   };
@@ -229,6 +265,17 @@ async function runActions(
         case 'move':
           await moveMessages(ALL, [m.id], { folderId: a.folderId! });
           break;
+        case 'add_label':
+          if (a.labelId) {
+            const applied = await addRuleLabel(m.id, a.labelId);
+            if (applied) {
+              bus.publish({ type: 'messages.updated', accountId: m.accountId, folderId: m.folderId });
+            } else {
+              done.push('add_label:跳过(标签已删除)');
+              continue;
+            }
+          }
+          break;
       }
       done.push(a.type);
     } catch (err) {
@@ -248,6 +295,16 @@ registerJob(
   },
   3,
 );
+
+/** 判断是否存在至少一个已启用的 Telegram 通知渠道，避免无关场景增加 AI 输出开销 */
+async function hasEnabledTelegramChannel(): Promise<boolean> {
+  const [row] = await db
+    .select({ id: channels.id })
+    .from(channels)
+    .where(and(eq(channels.type, 'telegram'), eq(channels.enabled, true)))
+    .limit(1);
+  return Boolean(row);
+}
 
 async function processMessage(m: Message, payload: Record<string, unknown>, lastAttempt: boolean) {
   const result: Record<string, unknown> = {};
@@ -286,7 +343,8 @@ async function processMessage(m: Message, payload: Record<string, unknown>, last
       } catch (err) {
         console.warn(`[security] 邮件 ${m.id} 获取 AI 安全事实失败`, (err as Error).message);
       }
-      const out = await classifyMessage(m, ai, await promptLabels(), { securityFacts: facts });
+      const includeDigest = !payload.analyzeOnly && (await hasEnabledTelegramChannel());
+      const out = await classifyMessage(m, ai, await promptLabels(), { securityFacts: facts, includeDigest });
       insight = await saveInsight(m.id, out.insight);
       await applyAiLabels(m.id, out.labelIds);
       result.category = insight.category;
@@ -335,9 +393,9 @@ async function processMessage(m: Message, payload: Record<string, unknown>, last
   const [labelIds, knownLabels, acc] = await Promise.all([
     messageLabelIds(m.id),
     allLabelIds(),
-    db.query.accounts.findFirst({ columns: { email: true }, where: eq(accounts.id, m.accountId) }),
+    db.query.accounts.findFirst({ columns: { email: true, aliases: true }, where: eq(accounts.id, m.accountId) }),
   ]);
-  const mailbox = acc?.email;
+  const mailbox = resolveMatchedMailbox(m, acc);
   for (const rule of junk ? [] : (await listRules()).filter((r) => r.enabled)) {
     if (!ruleMatches(rule, { message: m, insight, labelIds, knownLabels })) continue;
     const actions = await runActions(rule, m, insight, notified, mailbox, security.verdict);

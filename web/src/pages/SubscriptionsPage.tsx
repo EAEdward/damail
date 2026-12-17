@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Flex, Progress, Segmented, Table, Tag, Tooltip, Typography } from 'antd';
+import { Empty, Flex, Progress, Segmented, Skeleton, Table, Tag, Tooltip, Typography } from 'antd';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api, type SubscriptionFilter, type SubscriptionPage, type SubscriptionRow } from '../api';
@@ -9,6 +9,7 @@ import { DEFAULT_PAGE_SIZE, Paging } from '../components/Paging';
 import { UnsubscribeButton, unsubscribeMethod } from '../components/Unsubscribe';
 import { useAccounts } from '../hooks/data';
 import { fromNow, fullDate } from '../lib/format';
+import { useIsMobile } from '../lib/responsive';
 import { getLocale, t } from '../i18n';
 
 type Filter = SubscriptionFilter;
@@ -25,6 +26,7 @@ const COL_WIDTH = {
 
 export function SubscriptionsPage() {
   const navigate = useNavigate();
+  const mobile = useIsMobile();
   const accounts = useAccounts();
   const [days, setDays] = useState(90);
   const [filter, setFilter] = useState<Filter>('all');
@@ -92,6 +94,48 @@ export function SubscriptionsPage() {
           />
         </Flex>
       </Flex>
+      {mobile ? (
+        <div className="mobile-card-list" style={{ flex: 1, overflow: 'auto' }}>
+          {list.isPending ? (
+            <Skeleton active />
+          ) : !list.data?.items?.length ? (
+            <Empty description={filter === 'all' ? t.people.subsEmptyAll(days) : t.people.subsEmpty} style={{ marginTop: 32 }} />
+          ) : (
+            list.data.items.map((r) => (
+              <div
+                key={`${r.accountId}:${r.listKey}`}
+                className="mobile-item-card"
+                onClick={() => r.address && navigate(`/mail?view=all&q=${encodeURIComponent(`from:${r.address}`)}`)}
+              >
+                <Flex align="center" gap={10}>
+                  <SenderAvatar address={r.address} name={r.name} size={34} />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <Typography.Text strong ellipsis style={{ display: 'block' }}>
+                      {r.name}
+                    </Typography.Text>
+                    <Typography.Text type="secondary" ellipsis style={{ display: 'block', fontSize: 12 }}>
+                      {r.address}
+                      {multiAccount && t.people.receivingAccount(emailOf.get(r.accountId))}
+                    </Typography.Text>
+                  </div>
+                  <Tag color={r.method === 'one-click' ? 'success' : 'default'} style={{ marginInlineEnd: 0, fontSize: 11, flex: 'none' }}>
+                    {unsubscribeMethod(r.method, r.fromBody).label}
+                  </Tag>
+                </Flex>
+                <Flex align="center" justify="space-between" gap={8} style={{ marginTop: 8 }} onClick={(e) => e.stopPropagation()}>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {t.people.emails(r.count)} · {Math.round(openRate(r) * 100)}% · {fromNow(r.lastDate)}
+                  </Typography.Text>
+                  <UnsubscribeButton
+                    target={{ messageId: r.latestMessageId, method: r.method, url: r.url, fromBody: r.fromBody, sender: r.name }}
+                    unsubscribed={r.unsubscribed}
+                  />
+                </Flex>
+              </div>
+            ))
+          )}
+        </div>
+      ) : (
       <TableFill>
         {(y) => (
           <Table<SubscriptionRow>
@@ -213,6 +257,7 @@ export function SubscriptionsPage() {
           />
         )}
       </TableFill>
+      )}
       <Paging
         page={page}
         pageSize={pageSize}

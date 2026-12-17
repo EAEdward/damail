@@ -739,7 +739,7 @@ function ComposeDrawer({
   );
   const recipients = (which: 'to' | 'cc' | 'bcc') => (
     <Form.Item name={which} noStyle>
-      <RecipientSelect autoFocus={which === 'to' ? editable && draft?.mode === 'new' : revealed === which} />
+      <RecipientSelect autoFocus={which === 'to' ? !narrow && editable && draft?.mode === 'new' : revealed === which} />
     </Form.Item>
   );
   const contactsButton = (which: 'to' | 'cc' | 'bcc') => (
@@ -795,7 +795,7 @@ function ComposeDrawer({
           bare
           editable={editable}
           placeholder={t.compose.body}
-          autoFocus={editable && draft?.mode !== 'new'}
+          autoFocus={!narrow && editable && draft?.mode !== 'new'}
           onTextChange={(text) => form.setFieldValue('body', text)}
           onSourceMode={toSource}
         />

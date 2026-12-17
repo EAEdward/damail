@@ -66,11 +66,11 @@ export const useDarkMode = () => useSyncExternalStore(subscribe, isDark);
 
 /** 预设的主题色；也可以自定义任意颜色 */
 export const ACCENTS = [
-  { key: 'blue', color: '#1677ff' },
+  { key: 'blue', color: '#1f6fb2' },
   { key: 'indigo', color: '#4f46e5' },
   { key: 'purple', color: '#7c3aed' },
-  { key: 'pink', color: '#db2777' },
-  { key: 'orange', color: '#ea580c' },
+  { key: 'pink', color: '#d92b5c' },
+  { key: 'orange', color: '#f67c39' },
   { key: 'green', color: '#16a34a' },
   { key: 'cyan', color: '#0891b2' },
   { key: 'slate', color: '#475569' },
@@ -199,12 +199,12 @@ export const useBorder = borderPref.use;
 /** 各档边框色（边框 / 次级边框 / 分割线）；标准档用 antd 算法算出的默认值 */
 export const BORDER_TOKENS: Record<'light' | 'dark', Partial<Record<BorderKey, { colorBorder: string; colorBorderSecondary: string; colorSplit: string }>>> = {
   light: {
-    soft: { colorBorder: '#e6e6e6', colorBorderSecondary: '#f5f5f5', colorSplit: 'rgba(5, 5, 5, 0.04)' },
-    strong: { colorBorder: '#bfbfbf', colorBorderSecondary: '#e1e1e1', colorSplit: 'rgba(5, 5, 5, 0.12)' },
+    soft: { colorBorder: '#efe7d2', colorBorderSecondary: '#f5efe0', colorSplit: 'rgba(26, 26, 26, 0.06)' },
+    strong: { colorBorder: '#1a1a1a', colorBorderSecondary: '#c9be9f', colorSplit: 'rgba(26, 26, 26, 0.18)' },
   },
   dark: {
-    soft: { colorBorder: '#363636', colorBorderSecondary: '#262626', colorSplit: 'rgba(253, 253, 253, 0.07)' },
-    strong: { colorBorder: '#5a5a5a', colorBorderSecondary: '#434343', colorSplit: 'rgba(253, 253, 253, 0.18)' },
+    soft: { colorBorder: '#3b342a', colorBorderSecondary: '#2d2820', colorSplit: 'rgba(245, 239, 224, 0.07)' },
+    strong: { colorBorder: '#756854', colorBorderSecondary: '#4d4437', colorSplit: 'rgba(245, 239, 224, 0.18)' },
   },
 };
 

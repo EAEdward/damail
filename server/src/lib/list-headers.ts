@@ -15,13 +15,59 @@ function header(block: string, name: string) {
   return m?.[1]?.trim() ?? null;
 }
 
+const DELIVERY_HEADERS = [
+  'Delivered-To',
+  'X-Original-To',
+  'Envelope-To',
+  'X-Envelope-To',
+  'X-Delivered-To',
+  'X-Rcpt-To',
+  'X-QQ-Rcpt',
+  'Original-Recipient',
+] as const;
+
+const EMAIL_ADDR_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const RECEIVED_FOR_RE = /\bfor\s+<?([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})>?/gi;
+
+/** 提取投递相关邮件头里的真实目标邮箱（用于识别别名、密送和转发地址） */
+export function parseDeliveryRecipients(source: Buffer): string[] {
+  const block = headerBlock(source);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw: string) => {
+    const addr = raw.trim().toLowerCase();
+    if (!addr || seen.has(addr) || out.length >= 16) return;
+    seen.add(addr);
+    out.push(addr);
+  };
+
+  for (const name of DELIVERY_HEADERS) {
+    const re = new RegExp(`^${name}:[ \\t]*(.*)$`, 'gim');
+    for (const m of block.matchAll(re)) {
+      const val = m[1] ?? '';
+      for (const addr of val.match(EMAIL_ADDR_RE) ?? []) push(addr);
+    }
+  }
+
+  for (const m of block.matchAll(/^Received:[ \t]*(.*)$/gim)) {
+    const val = m[1] ?? '';
+    for (const forMatch of val.matchAll(RECEIVED_FOR_RE)) {
+      if (forMatch[1]) push(forMatch[1]);
+    }
+  }
+  return out;
+}
+
 /**
- * 邮件列表相关的头：List-Unsubscribe（退订地址）、List-Unsubscribe-Post（RFC 8058 一键退订）、List-Id。
- * 没有这些头时返回空对象。
+ * 邮件列表相关的头：List-Unsubscribe（退订地址）、List-Unsubscribe-Post（RFC 8058 一键退订）、List-Id，
+ * 以及投递别名头 deliveredTo。
  */
 export function parseListHeaders(source: Buffer): ListInfo {
   const block = headerBlock(source);
   const info: ListInfo = {};
+
+  const deliveredTo = parseDeliveryRecipients(source);
+  if (deliveredTo.length) info.deliveredTo = deliveredTo;
 
   const unsub = header(block, 'List-Unsubscribe');
   if (unsub) {

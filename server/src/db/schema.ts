@@ -26,6 +26,8 @@ export type ListInfo = {
   source?: 'body';
   /** 按第几版规则找过正文里的退订链接 */
   bodyScan?: number;
+  /** 从投递头提取的真实目标收件别名（Delivered-To / X-Original-To / Envelope-To 等） */
+  deliveredTo?: string[];
 };
 
 export const users = pgTable('users', {
@@ -369,6 +371,7 @@ export type Extracted = {
   dueDate: string | null;
   trackingNumbers: string[];
   actionItems: string[];
+  digest?: string | null;
 };
 
 /** AI 对邮件的分类与信息抽取结果 */
@@ -546,7 +549,7 @@ export const messageTranslations = pgTable(
 export type MessageTranslation = typeof messageTranslations.$inferSelect;
 
 export type RuleCondition = { field: string; op: string; value?: string | boolean };
-export type RuleAction = { type: string; folderId?: number; channelId?: number; instruction?: string };
+export type RuleAction = { type: string; folderId?: number; labelId?: number; channelId?: number; instruction?: string };
 
 export const rules = pgTable('rules', {
   id: integer().primaryKey().generatedAlwaysAsIdentity(),

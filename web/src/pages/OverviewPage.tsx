@@ -155,7 +155,7 @@ export function OverviewPage({ username }: { username: string }) {
         </Card>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+      <div className="overview-tiles">
         {tiles.map((tile) => (
           <button key={tile.title} type="button" className="overview-tile" title={tile.hint} onClick={() => navigate(tile.to)}>
             <Typography.Text type="secondary" style={{ fontSize: 13 }}>
