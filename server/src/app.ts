@@ -36,7 +36,10 @@ const MB = 1024 * 1024;
  * 这两类接口和 MCP 放宽到 16 MB；其他接口 2 MB。
  */
 function requestBodyLimits(): MiddlewareHandler {
-  const onError = (c: Context) => c.json({ error: L('请求内容过大', 'Request body too large') }, 413);
+  const onError = (c: Context) => {
+    c.header('Connection', 'close');
+    return c.json({ error: L('请求内容过大', 'Request body too large') }, 413);
+  };
   const upload = bodyLimit({ maxSize: config.maxAttachmentBytes + MB, onError });
   const draft = bodyLimit({ maxSize: 16 * MB, onError });
   const normal = bodyLimit({ maxSize: 2 * MB, onError });

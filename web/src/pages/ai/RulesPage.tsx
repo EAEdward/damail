@@ -284,7 +284,16 @@ function RuleEditor({ rule, channels, onSaved }: { rule: Rule | null; channels: 
     [accounts.data, folders.data],
   );
 
-  const body = (v: FormValues) => ({ ...v, accountIds: v.accountIds?.length ? v.accountIds : null });
+  const cleanActions = (list: RuleAction[]) =>
+    list.map((a) => ({
+      type: a.type,
+      ...(a.type === 'move' && a.folderId !== undefined ? { folderId: a.folderId } : {}),
+      ...(a.type === 'add_label' && a.labelId !== undefined ? { labelId: a.labelId } : {}),
+      ...(a.type === 'notify' && a.channelId !== undefined ? { channelId: a.channelId } : {}),
+      ...(a.type === 'ai_reply' && a.instruction !== undefined ? { instruction: a.instruction } : {}),
+    }));
+
+  const body = (v: FormValues) => ({ ...v, accountIds: v.accountIds?.length ? v.accountIds : null, actions: cleanActions(v.actions) });
 
   const save = async () => {
     const values = await form.validateFields();
@@ -418,7 +427,10 @@ function RuleEditor({ rule, channels, onSaved }: { rule: Rule | null; channels: 
                   return (
                     <Flex key={field.key} gap={8} align="flex-start" wrap>
                       <Form.Item name={[field.name, 'type']} style={{ width: 210, marginBottom: 8 }}>
-                        <Select options={ACTIONS.map(({ value }) => ({ value, label: t.rules.actions[value] }))} />
+                        <Select
+                          options={ACTIONS.map(({ value }) => ({ value, label: t.rules.actions[value] }))}
+                          onChange={(v: string) => form.setFieldValue(['actions', field.name], { type: v })}
+                        />
                       </Form.Item>
                       {a.type === 'notify' && (
                         <Form.Item

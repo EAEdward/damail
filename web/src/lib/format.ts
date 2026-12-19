@@ -139,6 +139,28 @@ export function accountAddresses(a: { email: string; aliases?: { email: string }
   return out;
 }
 
+/** 别名胶囊与邮件行身份标的紧凑显示名：同域名仅显示前缀；多域名常规顶级域省略后缀（如 @qq / @foxmail） */
+export function shortAliasLabel(addr: string, allAddrs: string[]): string {
+  const trimmed = addr.trim();
+  const at = trimmed.lastIndexOf('@');
+  if (at <= 0 || at === trimmed.length - 1) return trimmed;
+  const local = trimmed.slice(0, at);
+  const domain = trimmed.slice(at + 1).toLowerCase();
+  const domains = new Set(
+    allAddrs
+      .map((a) => {
+        const t = a.trim();
+        const i = t.lastIndexOf('@');
+        return i > 0 ? t.slice(i + 1).toLowerCase() : '';
+      })
+      .filter(Boolean),
+  );
+  if (domains.size <= 1) return local;
+  const parts = domain.split('.');
+  if (parts.length === 2) return `${local}@${parts[0]}`;
+  return `${local}@${domain}`;
+}
+
 /** 按当前时间问候：夜深了 / 早上好 / 中午好 / 下午好 / 晚上好 */
 export function greeting() {
   const h = new Date().getHours();

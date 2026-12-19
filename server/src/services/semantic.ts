@@ -20,14 +20,17 @@ const PlanSchema = z.object({
 
 const PLAN_SHAPE = `{"intent": "一句话复述用户要找什么", "filters": "搜索语法写的过滤条件，没有就留空", "keywords": [["同义词1", "同义词2"], ["另一组"]]}`;
 
-function planSystem(accounts: Array<{ name: string; email: string }>) {
+function planSystem(accounts: Array<{ name: string; email: string; aliases?: Array<{ email: string }> }>) {
   const now = new Date();
   return prompt('search.plan', {
     today: new Intl.DateTimeFormat('sv-SE', { timeZone: TZ }).format(now),
     weekday: new Intl.DateTimeFormat(intlLocale(), { timeZone: TZ, weekday: 'long' }).format(now),
     tz: TZ,
     categories: CATEGORIES.join('|'),
-    accounts: accounts.map((a) => `${a.name} <${a.email}>`).join(L('，', ', ')) || L('无', 'none'),
+    accounts:
+      accounts
+        .map((a) => `${a.name} <${a.email}>${a.aliases?.length ? ` (${a.aliases.map((x) => x.email).join(', ')})` : ''}`)
+        .join(L('，', ', ')) || L('无', 'none'),
   });
 }
 
@@ -44,7 +47,7 @@ export type SemanticResult = SearchCandidate & { reason: string };
 export async function semanticSearch(scope: Scope, query: string, opts: { limit?: number } = {}) {
   const limit = Math.min(Math.max(opts.limit ?? 20, 1), 50);
   const config = await getAiConfig();
-  const accounts = (await db.query.accounts.findMany({ columns: { id: true, name: true, email: true } })).filter(
+  const accounts = (await db.query.accounts.findMany({ columns: { id: true, name: true, email: true, aliases: true } })).filter(
     (a) => !scope.accountIds || scope.accountIds.includes(a.id),
   );
 

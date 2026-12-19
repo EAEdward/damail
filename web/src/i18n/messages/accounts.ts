@@ -31,6 +31,9 @@ const zh = {
   someAccounts: '指定邮箱',
   pickOne: '至少选择一个邮箱',
   aliasCount: (n: number) => `+${n} 别名`,
+  scanAllAliases: '自动扫描别名',
+  scanAllDone: (added: number, discovered: number) =>
+    added > 0 ? `扫描完成：发现 ${discovered} 个候选，新增并分类 ${added} 个别名` : `扫描完成：发现 ${discovered} 个候选，暂无需要新增的推荐别名`,
 };
 
 const en: typeof zh = {
@@ -65,6 +68,11 @@ const en: typeof zh = {
   someAccounts: 'Selected accounts',
   pickOne: 'Select at least one account',
   aliasCount: (n: number) => `+${n} ${n === 1 ? 'alias' : 'aliases'}`,
+  scanAllAliases: 'Scan aliases',
+  scanAllDone: (added: number, discovered: number) =>
+    added > 0
+      ? `Scan complete: found ${discovered} candidates, added & classified ${added} aliases`
+      : `Scan complete: found ${discovered} candidates, no new recommended aliases`,
 };
 
 export default { zh, en };

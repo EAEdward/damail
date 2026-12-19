@@ -11,6 +11,7 @@ import { translationsFor } from './translate.js';
 import { labelsForMessages, labelsForThreads } from './labels.js';
 import { guardInsight, riskCondSql, risksFor, securityFor, securityMode, type RiskFilter } from './security.js';
 import { L } from '../i18n/index.js';
+import { accountConfiguredAddresses, assignedAliasKeysSql, buildAliasKeyResolver, canonEmailSql, classifyMessageAliases } from './account-aliases.js';
 import { completeMessage } from './message-source.js';
 
 /** 访问范围：API Key 可以限定只能看某些账户，null 表示全部 */
@@ -23,6 +24,7 @@ export type ListOptions = {
   view?: View;
   accountId?: number;
   folderId?: number;
+  alias?: string;
   q?: string;
   cursor?: string;
   limit?: number;
@@ -52,6 +54,53 @@ async function buildFilters(opts: ListOptions): Promise<SQL[]> {
   if (scope.accountIds) conds.push(scope.accountIds.length ? inArray(messages.accountId, scope.accountIds) : sql`false`);
   if (opts.accountId) conds.push(eq(messages.accountId, opts.accountId));
   if (opts.folderId) conds.push(eq(messages.folderId, opts.folderId));
+
+  const aliasRaw = opts.alias?.trim();
+  if (aliasRaw) {
+    let targetAccountId = opts.accountId;
+    if (!targetAccountId && opts.folderId) {
+      const folderRow = await db.query.folders.findFirst({ where: eq(folders.id, opts.folderId), columns: { accountId: true } });
+      targetAccountId = folderRow?.accountId;
+    }
+    const targetAcc =
+      targetAccountId && inScope(scope, targetAccountId)
+        ? await db.query.accounts.findFirst({ where: eq(accounts.id, targetAccountId), columns: { id: true, email: true, aliases: true } })
+        : undefined;
+    if (targetAcc) {
+      if (!opts.accountId) conds.push(eq(messages.accountId, targetAcc.id));
+      const resolver = buildAliasKeyResolver(accountConfiguredAddresses(targetAcc));
+      const targetKey = resolver.resolve(aliasRaw);
+      if (!targetKey) {
+        conds.push(sql`false`);
+      } else if (resolver.allKeys.includes(targetKey)) {
+        conds.push(sql`${targetKey} = ANY(${assignedAliasKeysSql(sql`${messages}`, sql`${folders}`, targetAcc)})`);
+      } else {
+        const fromCanon = canonEmailSql(sql`coalesce(${messages.fromAddress}, '')`, []);
+        const visCanon = canonEmailSql(sql`coalesce(r.el->>'address', '')`, []);
+        const delivCanon = canonEmailSql(sql`d.addr`, []);
+        conds.push(
+          sql`(${fromCanon} = ${targetKey}
+            OR EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(${messages.to}, '[]'::jsonb) || coalesce(${messages.cc}, '[]'::jsonb)) AS r(el) WHERE ${visCanon} = ${targetKey})
+            OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(coalesce(${messages.listInfo}->'deliveredTo', '[]'::jsonb)) AS d(addr) WHERE ${delivCanon} = ${targetKey}))`,
+        );
+      }
+    } else {
+      const { resolve } = buildAliasKeyResolver([aliasRaw]);
+      const targetKey = resolve(aliasRaw);
+      if (!targetKey) {
+        conds.push(sql`false`);
+      } else {
+        const fromCanon = canonEmailSql(sql`coalesce(${messages.fromAddress}, '')`, []);
+        const visCanon = canonEmailSql(sql`coalesce(r.el->>'address', '')`, []);
+        const delivCanon = canonEmailSql(sql`d.addr`, []);
+        conds.push(
+          sql`(${fromCanon} = ${targetKey}
+            OR EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(${messages.to}, '[]'::jsonb) || coalesce(${messages.cc}, '[]'::jsonb)) AS r(el) WHERE ${visCanon} = ${targetKey})
+            OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(coalesce(${messages.listInfo}->'deliveredTo', '[]'::jsonb)) AS d(addr) WHERE ${delivCanon} = ${targetKey}))`,
+        );
+      }
+    }
+  }
 
   const q = parseSearchQuery(opts.q);
   const hasFolderFilter = Boolean(opts.folderId || q.folder.length);
@@ -172,7 +221,7 @@ export async function unreadMessageIds(opts: Omit<ListOptions, 'cursor' | 'limit
 export type ThreadSummary = Awaited<ReturnType<typeof hydrateThreads>>[number] & { waiting?: WaitingInfo };
 
 export async function listThreads(opts: ListOptions): Promise<{ items: ThreadSummary[]; nextCursor: string | null }> {
-  if (opts.view === 'waiting' && !opts.q && !opts.folderId) {
+  if (opts.view === 'waiting' && !opts.q && !opts.folderId && !opts.alias) {
     const rows = await findWaiting(opts.scope, opts.accountId);
     if (!rows.length) return { items: [], nextCursor: null };
     const items = await hydrateThreads(
@@ -185,10 +234,10 @@ export async function listThreads(opts: ListOptions): Promise<{ items: ThreadSum
   const limit = clampLimit(opts.limit);
   const cursor = decodeCursor(opts.cursor);
   const conds = await buildFilters(opts);
-  // 全部邮箱视图：同一封邮件收到多个邮箱时合成一条，单个邮箱、单个文件夹里照旧各显示各的。
+  // 全部邮箱视图：同一封邮件收到多个邮箱时合成一条，单个邮箱、单个文件夹或指定别名里照旧各显示各的。
   // 一个会话的最新一封也出现在另一个邮箱的会话里，就并进那个会话（比如汇总邮箱那边后来多了一封回复）；
   // 两边互相包含（最新一封是同一封）时留邮件多的那个。被并进去的会话放进 copy_threads
-  const merge = !opts.accountId && !opts.folderId;
+  const merge = !opts.accountId && !opts.folderId && !opts.alias;
 
   const result = await db.execute<{
     thread_id: string;
@@ -272,8 +321,9 @@ async function hydrateThreads(rows: { thread_id: string; last_date: Date; latest
 
   const [latest, aggregates, threadLabels] = await Promise.all([
     db
-      .select({ m: messages, insight: messageInsights })
+      .select({ m: messages, insight: messageInsights, folderSpecialUse: folders.specialUse })
       .from(messages)
+      .innerJoin(folders, eq(folders.id, messages.folderId))
       .leftJoin(messageInsights, eq(messageInsights.messageId, messages.id))
       .where(inArray(messages.id, latestIds)),
     db.execute<{
@@ -303,6 +353,14 @@ async function hydrateThreads(rows: { thread_id: string; last_date: Date; latest
     `),
     labelsForThreads(threadIds, scope),
   ]);
+  const latestAccIds = [...new Set(latest.map((r) => r.m.accountId))];
+  const accRows = latestAccIds.length
+    ? await db
+        .select({ id: accounts.id, email: accounts.email, aliases: accounts.aliases })
+        .from(accounts)
+        .where(inArray(accounts.id, latestAccIds))
+    : [];
+  const multiAccById = new Map(accRows.filter((a) => accountConfiguredAddresses(a).length > 1).map((a) => [a.id, a]));
   // 最新一封的风险等级，列表上显示标签
   const risks = await risksFor(latest.map((r) => ({ id: r.m.id, phishing: r.insight?.phishing })));
 
@@ -310,11 +368,13 @@ async function hydrateThreads(rows: { thread_id: string; last_date: Date; latest
   const aggByThread = new Map(aggregates.rows.map((a) => [a.thread_id, a]));
 
   return rows.map((r) => {
-    const { m, insight } = latestById.get(Number(r.latest_id))!;
+    const { m, insight, folderSpecialUse } = latestById.get(Number(r.latest_id))!;
     const agg = aggByThread.get(r.thread_id);
     const copies = (r.copy_threads ?? []).map((id) => aggByThread.get(id)).filter((a) => !!a);
     const risk = risks.get(m.id);
     const guarded = risk ? guardInsight(insight, risk) : insight;
+    const multiAcc = multiAccById.get(m.accountId);
+    const matchedAlias = multiAcc ? classifyMessageAliases(m, folderSpecialUse, multiAcc)[0] : undefined;
     return {
       threadId: r.thread_id,
       latestMessageId: m.id,
@@ -330,6 +390,7 @@ async function hydrateThreads(rows: { thread_id: string; last_date: Date; latest
       hasNeedsReply: Boolean(agg?.has_needs_reply) || copies.some((c) => c.has_needs_reply),
       hasReplyDismissed: Boolean(agg?.has_reply_dismissed) || copies.some((c) => c.has_reply_dismissed),
       accountIds: [...new Set([...(agg?.account_ids ?? [m.accountId]), ...copies.flatMap((c) => c.account_ids)])],
+      ...(matchedAlias ? { alias: matchedAlias } : {}),
       // 其他邮箱里同一封邮件的会话：在全部邮箱视图里对这一条的操作（已读、星标、归档、删除）也作用到它们
       ...(r.copy_threads?.length ? { copyThreadIds: r.copy_threads } : {}),
       insight: briefInsight(guarded),
@@ -648,7 +709,48 @@ export async function listFolders(scope: Scope, accountId?: number) {
     .from(folders)
     .where(accountId ? eq(folders.accountId, accountId) : undefined)
     .orderBy(asc(folders.accountId), asc(folders.path));
-  return rows.filter((r) => inScope(scope, r.accountId));
+  const scopedRows = rows.filter((r) => inScope(scope, r.accountId));
+  const accIds = [...new Set(scopedRows.map((r) => r.accountId))];
+  if (!accIds.length) return scopedRows;
+
+  const accRows = await db
+    .select({ id: accounts.id, email: accounts.email, aliases: accounts.aliases })
+    .from(accounts)
+    .where(inArray(accounts.id, accIds));
+  const multiAliasAccs = accRows.filter((a) => accountConfiguredAddresses(a).length > 1);
+  if (!multiAliasAccs.length) return scopedRows;
+
+  const multiAliasIds = new Set(multiAliasAccs.map((a) => a.id));
+  const countsByFolder = new Map<number, Record<string, { total: number; unread: number }>>();
+
+  await Promise.all(
+    multiAliasAccs.map(async (acc) => {
+      const addrs = accountConfiguredAddresses(acc);
+      const { keyToAddrsLower } = buildAliasKeyResolver(addrs);
+      const statRows = await db.execute<{ folder_id: number; alias_key: string; total: number; unread: number }>(sql`
+        SELECT m.folder_id,
+               alias_key,
+               count(*)::int AS total,
+               (count(*) FILTER (WHERE NOT m.seen))::int AS unread
+        FROM messages m
+        JOIN folders f ON f.id = m.folder_id
+        CROSS JOIN LATERAL unnest(${assignedAliasKeysSql(sql`m`, sql`f`, acc)}) AS alias_key
+        WHERE m.account_id = ${acc.id}
+        GROUP BY m.folder_id, alias_key
+      `);
+      for (const r of statRows.rows) {
+        const map = countsByFolder.get(r.folder_id) ?? {};
+        const count = { total: Number(r.total), unread: Number(r.unread) };
+        const matchedAddrs = keyToAddrsLower.get(r.alias_key) ?? [r.alias_key];
+        for (const addrLower of matchedAddrs) {
+          map[addrLower] = count;
+        }
+        countsByFolder.set(r.folder_id, map);
+      }
+    }),
+  );
+
+  return scopedRows.map((r) => (multiAliasIds.has(r.accountId) ? { ...r, aliasCounts: countsByFolder.get(r.id) ?? {} } : r));
 }
 
 const OPEN_DRAFT_STATUSES = ['draft', 'rejected', 'queued', 'sending', 'failed'];

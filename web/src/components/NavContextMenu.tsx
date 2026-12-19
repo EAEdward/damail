@@ -16,7 +16,7 @@ export type NavMenuTarget = {
   url: string;
   unreadFilter: boolean;
   // 「全部标为已读」用的筛选条件（和会话列表一样）；unread 是已知的未读数，0 时不可点
-  markRead?: { body: { view?: string; account?: number; folder?: number; q?: string }; unread?: number };
+  markRead?: { body: { view?: string; account?: number; folder?: number; alias?: string; q?: string }; unread?: number };
   label?: Label;
   category?: boolean;
   accountId?: number;

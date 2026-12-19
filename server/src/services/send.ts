@@ -14,6 +14,7 @@ import { accountCredentials, OAuthRefreshError } from './oauth.js';
 import { proxyUrlById } from './proxy.js';
 import { bus } from '../lib/events.js';
 import { syncEngine } from '../sync/engine.js';
+import { cloudmailApiKey, cloudmailJson, describeCloudMailError } from '../sync/cloudmail.js';
 import { describeGraphError, graphFetch } from '../sync/graph.js';
 import { withImapWriter } from '../sync/imap-writer.js';
 import { getProvider } from '../sync/providers.js';
@@ -155,6 +156,69 @@ async function sendViaGraph(account: Account, mail: Mail.Options) {
   await graphFetch(account, '/me/sendMail', { method: 'POST', body, contentType: 'text/plain', timeoutMs: 120_000 });
 }
 
+function formatAddressField(value: Mail.Options['from']): string {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'object' && 'address' in value && value.address) {
+    return value.name ? `${value.name} <${value.address}>` : value.address;
+  }
+  return '';
+}
+
+function formatAddressList(value: Mail.Options['to']): string[] {
+  if (!value) return [];
+  const arr = Array.isArray(value) ? value : [value];
+  return arr.map((item) => formatAddressField(item)).filter(Boolean);
+}
+
+/** CloudMail Worker API 发信（Resend 直达 + 自动落库到发件箱） */
+async function sendViaCloudMail(account: Account, mail: Mail.Options) {
+  const from = formatAddressField(mail.from) || account.email;
+  const to = formatAddressList(mail.to);
+  const cc = formatAddressList(mail.cc);
+  const bcc = formatAddressList(mail.bcc);
+  const replyTo = formatAddressField(mail.replyTo);
+  const attachments = (mail.attachments ?? [])
+    .filter((a) => a && a.content !== undefined)
+    .map((a) => {
+      const buf = Buffer.isBuffer(a.content)
+        ? a.content
+        : typeof a.content === 'string'
+          ? Buffer.from(a.content)
+          : Buffer.from(a.content as Uint8Array);
+      return {
+        filename: a.filename || 'attachment',
+        content: buf.toString('base64'),
+        ...(a.contentType ? { contentType: a.contentType } : {}),
+        ...(a.cid ? { contentId: a.cid.replace(/^<|>$/g, '') } : {}),
+      };
+    });
+
+  const body: Record<string, unknown> = {
+    from,
+    to,
+    subject: mail.subject || '',
+    ...(mail.text ? { text: String(mail.text) } : {}),
+    ...(mail.html ? { html: String(mail.html) } : {}),
+    ...(cc.length ? { cc } : {}),
+    ...(bcc.length ? { bcc } : {}),
+    ...(replyTo ? { replyTo } : {}),
+    ...(mail.messageId ? { messageId: String(mail.messageId) } : {}),
+    ...(mail.inReplyTo ? { inReplyTo: String(mail.inReplyTo) } : {}),
+    ...(mail.references
+      ? { references: Array.isArray(mail.references) ? mail.references.join(' ') : String(mail.references) }
+      : {}),
+    ...(attachments.length ? { attachments } : {}),
+  };
+
+  await cloudmailJson(account.imapHost, cloudmailApiKey(account), '/api/mail/send', {
+    method: 'POST',
+    body,
+    timeoutMs: 60_000,
+    proxy: await proxyUrlById(account.proxyId),
+  });
+}
+
 /** 存一份到「已发送」。部分服务商会自动保存 SMTP 发出的邮件，先按 Message-ID 查一下避免重复 */
 async function saveToSent(account: Account, mail: Mail.Options): Promise<string | null> {
   if (getProvider(account.provider).autoSavesSent) return null;
@@ -186,7 +250,8 @@ async function deliver(d: Draft) {
   const account = await db.query.accounts.findFirst({ where: eq(accounts.id, d.accountId) });
   if (!account) return finish(d, 'failed', L('账户不存在', 'Account not found'));
   const graph = account.protocol === 'graph';
-  if (!graph && !account.smtpHost) return finish(d, 'failed', L('该账户没有配置 SMTP 服务器', 'This account has no SMTP server configured'));
+  const cloudmail = account.protocol === 'cloudmail';
+  if (!graph && !cloudmail && !account.smtpHost) return finish(d, 'failed', L('该账户没有配置 SMTP 服务器', 'This account has no SMTP server configured'));
 
   let mail: Mail.Options;
   try {
@@ -202,6 +267,14 @@ async function deliver(d: Draft) {
       // 微软可能已收下邮件只是响应超时，不自动重试，避免重复发送（限流已在 graphFetch 里重试）
       const message = describeGraphError(err);
       console.warn(`[send] 草稿 ${d.id} 发送失败：${message}`);
+      return finish(d, 'failed', message);
+    }
+  } else if (cloudmail) {
+    try {
+      await sendViaCloudMail(account, mail);
+    } catch (err) {
+      const message = describeCloudMailError(err);
+      console.warn(`[send] 草稿 ${d.id} 通过 CloudMail 发送失败：${message}`);
       return finish(d, 'failed', message);
     }
   } else {
@@ -242,7 +315,7 @@ async function deliver(d: Draft) {
 
   // 以下为发出后的收尾工作，失败只记录，不影响「已发送」状态
   const notes: string[] = [];
-  if (!graph) {
+  if (!graph && !cloudmail) {
     try {
       const note = await saveToSent(account, mail);
       if (note) notes.push(note);
@@ -269,7 +342,12 @@ async function deliver(d: Draft) {
       .update(drafts)
       .set({ error: notes.join('；') })
       .where(eq(drafts.id, d.id));
-  syncEngine.syncNow(account.id);
+  if (cloudmail) {
+    const timer = setTimeout(() => syncEngine.syncNow(account.id), 2000);
+    timer.unref?.();
+  } else {
+    syncEngine.syncNow(account.id);
+  }
 }
 
 function publish(d: Draft) {

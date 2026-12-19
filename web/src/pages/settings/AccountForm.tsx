@@ -1,13 +1,13 @@
-import { ApiOutlined, CheckCircleFilled, DeleteOutlined, InfoCircleOutlined, KeyOutlined, LinkOutlined, MailOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons';
+import { ApiOutlined, CheckCircleFilled, CloudOutlined, DeleteOutlined, InfoCircleOutlined, KeyOutlined, LinkOutlined, MailOutlined, PlusOutlined, RightOutlined, ScanOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, App, Button, Checkbox, Flex, Form, Input, InputNumber, Modal, Select, Space, Switch, Typography } from 'antd';
+import { Alert, App, Button, Checkbox, Flex, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, Typography } from 'antd';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { ProxyField } from '../../components/ProxyField';
 import { SenderAvatar } from '../../components/SenderAvatar';
 import { providerIconDomain } from '../../lib/format';
 import { tip } from '../../lib/form';
-import { api, type Account, type OAuthProvider, type Provider, type SendAlias } from '../../api';
+import { api, type Account, type AliasKind, type AliasScanResult, type OAuthProvider, type Provider, type SendAlias } from '../../api';
 import { OAUTH_META, OAUTH_PROVIDERS, oauthProviderOf, startOAuth, useOAuthConfig } from './OAuth';
 import { t } from '../../i18n';
 
@@ -36,7 +36,7 @@ const POLL_OPTIONS = [60, 120, 300, 600, 900, 1800, 3600];
 /** 同步间隔的文字：整小时显示小时，其余显示分钟 */
 export const minutes = (sec: number) => (sec % 3600 === 0 ? t.accountForm.hours(sec / 3600) : t.accountForm.minutes(Math.round(sec / 60)));
 
-type Mode = 'direct' | 'oauth';
+type Mode = 'direct' | 'oauth' | 'api';
 
 // 放在「高级设置」里的字段：校验没通过时自动展开，免得错误提示藏在折叠里
 const ADVANCED_FIELDS = ['username', 'imapHost', 'imapPort', 'smtpHost', 'smtpPort', 'syncSinceDays', 'pollIntervalSec'];
@@ -45,7 +45,8 @@ const hitsAdvanced = (err: unknown) =>
 
 type SmtpResult = { ok: true } | { ok: false; error: string };
 type TestResult =
-  { ok: true; graph?: boolean; folders: { path: string }[]; idle: boolean; condstore: boolean; smtp?: SmtpResult } | { ok: false; error: string };
+  | { ok: true; graph?: boolean; cloudmail?: boolean; version?: string; mailboxes?: number; emails?: number; folders: { path: string }[]; idle: boolean; condstore: boolean; smtp?: SmtpResult }
+  | { ok: false; error: string };
 
 function MethodCard({ active, icon, title, desc, onClick }: { active: boolean; icon: ReactNode; title: string; desc: string; onClick: () => void }) {
   return (
@@ -166,6 +167,15 @@ function HistoryRange({ value = 90, onChange }: { value?: number; onChange?: (da
   );
 }
 
+const ALIAS_KIND_ORDER: AliasKind[] = ['alias', 'domain', 'plus', 'relay', 'disposable'];
+const ALIAS_KIND_COLOR: Record<AliasKind, string> = {
+  alias: 'blue',
+  domain: 'cyan',
+  plus: 'purple',
+  relay: 'orange',
+  disposable: 'default',
+};
+
 export function AccountForm({ open, account, onClose }: { open: boolean; account: Account | null; onClose: () => void }) {
   const { message } = App.useApp();
   const qc = useQueryClient();
@@ -175,6 +185,10 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
   const [advanced, setAdvanced] = useState(false);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanResult, setScanResult] = useState<AliasScanResult | null>(null);
+  const [scanSelected, setScanSelected] = useState<string[]>([]);
+  const [applyingScan, setApplyingScan] = useState(false);
   const [result, setResult] = useState<TestResult | null>(null);
   const providers = useQuery({ queryKey: ['providers'], queryFn: () => api<Provider[]>('/api/admin/providers') });
   const defaultPoll = useSyncDefaults().data?.pollIntervalSec;
@@ -185,6 +199,7 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
   const directProviders = providers.data?.filter((p) => !p.requiresOAuth) ?? [];
   const isOAuth = account?.authType === 'oauth2';
   const isGraph = account?.protocol === 'graph';
+  const isCloudMail = account ? account.protocol === 'cloudmail' : mode === 'api';
   const domain = email.split('@')[1]?.toLowerCase();
   const needsOAuth = !account && !!domain && !!providers.data?.some((p) => p.requiresOAuth && p.domains.includes(domain));
   // 用户名、显示名称是根据邮箱自动填的，邮箱改了就跟着改；用户自己改过的不动
@@ -241,7 +256,10 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
   const test = async () => {
     let values: Partial<Values>;
     try {
-      values = await form.validateFields(['email', 'imapHost', 'imapPort', 'username', ...(account ? [] : ['secret'])]);
+      const fields = isCloudMail
+        ? ['imapHost', ...(account ? [] : ['secret'])]
+        : ['email', 'imapHost', 'imapPort', 'username', ...(account ? [] : ['secret'])];
+      values = await form.validateFields(fields);
     } catch (err) {
       if (hitsAdvanced(err)) setAdvanced(true);
       return;
@@ -250,7 +268,10 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
     setResult(null);
     try {
       const all = form.getFieldsValue(true);
-      setResult(await api<TestResult>('/api/admin/accounts/test', { method: 'POST', body: { ...all, ...values, id: account?.id } }));
+      const body = isCloudMail
+        ? { protocol: 'cloudmail', imapHost: values.imapHost ?? all.imapHost, secret: values.secret ?? all.secret, id: account?.id }
+        : { ...all, ...values, id: account?.id };
+      setResult(await api<TestResult>('/api/admin/accounts/test', { method: 'POST', body }));
     } catch (e) {
       setResult({ ok: false, error: (e as Error).message });
     } finally {
@@ -261,7 +282,11 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
   const save = async () => {
     let validated: Values;
     try {
-      validated = await form.validateFields();
+      if (isCloudMail) {
+        validated = await form.validateFields(['imapHost', 'email', 'name', 'displayName', 'username', 'aliases', 'syncSinceDays', 'pollIntervalSec', ...(account ? [] : ['secret'])]);
+      } else {
+        validated = await form.validateFields();
+      }
     } catch (err) {
       if (hitsAdvanced(err)) setAdvanced(true);
       return;
@@ -272,13 +297,35 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
     try {
       const aliases = (values.aliases ?? [])
         .filter((a) => a?.email?.trim())
-        .map((a) => ({ email: a.email.trim(), ...(a.name?.trim() ? { name: a.name.trim() } : {}) }));
-      const body = { ...values, aliases, secret: values.secret || undefined, pollIntervalSec: values.pollIntervalSec || null };
+        .map((a) => ({
+          email: a.email.trim(),
+          ...(a.name?.trim() ? { name: a.name.trim() } : {}),
+          ...(a.kind ? { kind: a.kind } : {}),
+          ...(a.source ? { source: a.source } : {}),
+        }));
+      const body = isCloudMail
+        ? {
+            ...values,
+            protocol: 'cloudmail',
+            provider: 'cloudmail',
+            imapPort: 443,
+            imapSecure: true,
+            smtpHost: null,
+            smtpPort: null,
+            smtpSecure: null,
+            username: (values.username ?? '').trim(),
+            aliases,
+            secret: values.secret || undefined,
+            pollIntervalSec: values.pollIntervalSec || null,
+          }
+        : { ...values, aliases, secret: values.secret || undefined, pollIntervalSec: values.pollIntervalSec || null };
       if (account) await api(`/api/admin/accounts/${account.id}`, { method: 'PATCH', body });
       else await api('/api/admin/accounts', { method: 'POST', body });
       message.success(account ? t.accountForm.savedReconnecting : t.accountForm.addedSyncing);
       await qc.invalidateQueries({ queryKey: ['accounts'] });
       await qc.invalidateQueries({ queryKey: ['admin-accounts'] });
+      await qc.invalidateQueries({ queryKey: ['folders'] });
+      await qc.invalidateQueries({ queryKey: ['threads'] });
       onClose();
     } catch (e) {
       message.error((e as Error).message);
@@ -287,8 +334,44 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
     }
   };
 
-  const direct = account ? !isOAuth : mode === 'direct';
-  const secretLabel = provider?.secretLabel ?? t.accountForm.password;
+  const openScanAliases = async () => {
+    if (!account?.id || scanning) return;
+    setScanning(true);
+    try {
+      const res = await api<AliasScanResult>(`/api/admin/accounts/${account.id}/scan-aliases`, { method: 'POST', body: {} });
+      setScanResult(res);
+      setScanSelected(res.candidates.filter((c) => c.autoAdopt && !c.alreadyConfigured && !c.ignored).map((c) => c.email));
+    } catch (e) {
+      message.error((e as Error).message);
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const applyScanSelection = async () => {
+    if (!account?.id || !scanSelected.length) return;
+    setApplyingScan(true);
+    try {
+      const res = await api<{ added: SendAlias[]; aliases: SendAlias[] }>(`/api/admin/accounts/${account.id}/scan-aliases`, {
+        method: 'POST',
+        body: { includeEmails: scanSelected },
+      });
+      form.setFieldValue('aliases', res.aliases);
+      message.success(t.accountForm.scanApplied(res.added.length));
+      setScanResult(null);
+      await qc.invalidateQueries({ queryKey: ['accounts'] });
+      await qc.invalidateQueries({ queryKey: ['admin-accounts'] });
+      await qc.invalidateQueries({ queryKey: ['folders'] });
+    } catch (e) {
+      message.error((e as Error).message);
+    } finally {
+      setApplyingScan(false);
+    }
+  };
+
+  const direct = account ? !isOAuth && !isCloudMail : mode === 'direct';
+  const showForm = direct || isOAuth || isCloudMail;
+  const secretLabel = isCloudMail ? t.accountForm.cloudmailKey : (provider?.secretLabel ?? t.accountForm.password);
 
   return (
     <Modal
@@ -299,9 +382,9 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
       destroyOnHidden
       styles={{ body: { maxHeight: 'calc(100vh - 240px)', overflow: 'auto', marginInline: -24, paddingInline: 24 } }}
       footer={
-        direct || isOAuth ? (
+        showForm ? (
           <Flex justify="space-between" gap={8}>
-            {direct ? (
+            {direct || isCloudMail ? (
               <Button icon={<ApiOutlined />} loading={testing} onClick={test}>
                 {t.accountForm.testConnection}
               </Button>
@@ -327,7 +410,15 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
             icon={<KeyOutlined />}
             title={t.accountForm.direct}
             desc={t.accountForm.directDesc}
-            onClick={() => setMode('direct')}
+            onClick={() => {
+              setMode('direct');
+              setResult(null);
+              const curHost = String(form.getFieldValue('imapHost') ?? '');
+              if (!curHost || /^https?:\/\//i.test(curHost)) {
+                const p = directProviders.find((x) => x.id === form.getFieldValue('provider')) ?? directProviders[0];
+                if (p) form.setFieldValue('imapHost', p.imap.host);
+              }
+            }}
           />
           <MethodCard
             active={mode === 'oauth'}
@@ -336,12 +427,29 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
             desc={t.accountForm.oauthDesc}
             onClick={() => setMode('oauth')}
           />
+          <MethodCard
+            active={mode === 'api'}
+            icon={<CloudOutlined />}
+            title={t.accountForm.apiMode}
+            desc={t.accountForm.apiModeDesc}
+            onClick={() => {
+              setMode('api');
+              setResult(null);
+              const curHost = String(form.getFieldValue('imapHost') ?? '');
+              if (!curHost || curHost.startsWith('imap.')) {
+                form.setFieldValue('imapHost', '');
+              }
+              if (form.getFieldValue('username') === form.getFieldValue('email')) {
+                form.setFieldValue('username', '');
+              }
+            }}
+          />
         </div>
       )}
 
       {!account && mode === 'oauth' && <OAuthPanel onConfigure={(p) => navigate(`/settings/oauth#${p}`)} />}
       {/* 切到 OAuth2 时表单只隐藏不卸载，切回来填过的内容还在 */}
-      <div style={{ display: direct || isOAuth ? undefined : 'none' }}>
+      <div style={{ display: showForm ? undefined : 'none' }}>
         <Form
           form={form}
           layout="vertical"
@@ -365,7 +473,7 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
             <Input />
           </Form.Item>
 
-          {!account && (
+          {!account && !isCloudMail && (
             <Form.Item label={t.accountForm.provider}>
               <div className="provider-grid" role="radiogroup" aria-label={t.accountForm.provider}>
                 {directProviders.map((p) => (
@@ -390,7 +498,23 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
             </Form.Item>
           )}
 
-          {provider && !isOAuth && (
+          {!account && isCloudMail && (
+            <>
+              <Form.Item label={t.accountForm.apiProvider}>
+                <div className="provider-grid" role="radiogroup" aria-label={t.accountForm.apiProvider}>
+                  <button type="button" role="radio" aria-checked className="provider-tile is-active">
+                    <CloudOutlined className="provider-tile-icon" />
+                    <span className="provider-tile-name">{t.accountForm.cloudmail}</span>
+                  </button>
+                </div>
+              </Form.Item>
+              <div className="provider-help">
+                <InfoCircleOutlined />
+                <span>{t.accountForm.apiProviderHint}</span>
+              </div>
+            </>
+          )}
+          {provider && !isOAuth && !isCloudMail && (
             <div className="provider-help">
               <InfoCircleOutlined />
               <span>
@@ -410,22 +534,34 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
             />
           )}
 
+          {isCloudMail && (
+            <Form.Item
+              name="imapHost"
+              label={t.accountForm.cloudmailUrl}
+              rules={[{ required: true, message: t.accountForm.cloudmailUrlRequired }]}
+            >
+              <Input placeholder={t.accountForm.cloudmailUrlPlaceholder} autoComplete="off" />
+            </Form.Item>
+          )}
           <div className="form-row">
             <Form.Item name="email" label={t.accountForm.email} rules={[{ required: true, type: 'email', message: t.accountForm.emailInvalid }]}>
-              <Input placeholder="name@example.com" onBlur={onEmailBlur} autoComplete="off" disabled={isOAuth} />
+              <Input placeholder={isCloudMail ? 'name@example.com' : 'name@example.com'} onBlur={isCloudMail ? undefined : onEmailBlur} autoComplete="off" disabled={isOAuth} />
             </Form.Item>
             {!isOAuth && (
               <Form.Item
                 name="secret"
                 label={secretLabel}
                 rules={account ? [] : [{ required: true, message: t.accountForm.secretRequired(secretLabel) }]}
-                tooltip={tip(t.accountForm.secretTip)}
+                tooltip={tip(isCloudMail ? t.accountForm.cloudmailKeyTip : t.accountForm.secretTip)}
               >
-                <Input.Password autoComplete="new-password" placeholder={account ? t.accountForm.keepSecret : undefined} />
+                <Input.Password
+                  autoComplete="new-password"
+                  placeholder={account ? t.accountForm.keepSecret : isCloudMail ? 'cmk_...' : undefined}
+                />
               </Form.Item>
             )}
           </div>
-          {needsOAuth && (
+          {needsOAuth && !isCloudMail && (
             <Alert
               type="warning"
               showIcon
@@ -456,8 +592,15 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
             <Form.List name="aliases">
               {(fields, { add, remove }) => (
                 <Flex vertical gap={8}>
-                  {fields.map((field) => (
-                    <Flex key={field.key} gap={8} align="start">
+                  <Flex
+                    vertical
+                    gap={8}
+                    style={fields.length > 8 ? { maxHeight: 280, overflowY: 'auto', paddingRight: 4 } : undefined}
+                  >
+                  {fields.map((field) => {
+                    const aliasItem = (form.getFieldValue(['aliases', field.name]) ?? {}) as Partial<SendAlias>;
+                    return (
+                    <Flex key={field.key} gap={8} align="center">
                       <Form.Item
                         name={[field.name, 'email']}
                         dependencies={['email', ...fields.filter((f) => f.name !== field.name).map((f) => ['aliases', f.name, 'email'])]}
@@ -483,14 +626,29 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
                       <Form.Item name={[field.name, 'name']} style={{ flex: 1, marginBottom: 0 }}>
                         <Input placeholder={t.accountForm.aliasNamePlaceholder} maxLength={100} autoComplete="off" />
                       </Form.Item>
+                      {aliasItem.kind && (
+                        <Tag color={ALIAS_KIND_COLOR[aliasItem.kind]} style={{ marginInlineEnd: 0, flex: 'none' }}>
+                          {t.accountForm.aliasKinds[aliasItem.kind]}
+                        </Tag>
+                      )}
+                      {aliasItem.source === 'auto' && (
+                        <Tag style={{ marginInlineEnd: 0, flex: 'none' }}>{t.accountForm.autoTag}</Tag>
+                      )}
                       <Button type="text" danger icon={<DeleteOutlined />} aria-label={t.common.delete} onClick={() => remove(field.name)} />
                     </Flex>
-                  ))}
-                  <div>
-                    <Button type="dashed" size="small" icon={<PlusOutlined />} onClick={() => add({ email: '', name: '' })}>
+                    );
+                  })}
+                  </Flex>
+                  <Space size={8} wrap>
+                    <Button type="dashed" size="small" icon={<PlusOutlined />} onClick={() => add({ email: '', name: '', source: 'manual' })}>
                       {t.accountForm.addAlias}
                     </Button>
-                  </div>
+                    {account && (
+                      <Button size="small" icon={<ScanOutlined />} loading={scanning} onClick={() => void openScanAliases()}>
+                        {scanning ? t.accountForm.scanningAliases : t.accountForm.scanAliases}
+                      </Button>
+                    )}
+                  </Space>
                 </Flex>
               )}
             </Form.List>
@@ -501,33 +659,35 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
           <button type="button" className="form-advanced-toggle" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
             <RightOutlined className="form-advanced-caret" />
             {t.accountForm.advanced}
-            <span className="form-advanced-hint">{isGraph ? t.accountForm.advancedHintGraph : t.accountForm.advancedHint}</span>
+            <span className="form-advanced-hint">{isGraph || isCloudMail ? t.accountForm.advancedHintGraph : t.accountForm.advancedHint}</span>
           </button>
           {/* 收起时只隐藏不卸载，字段值和校验都还在 */}
           <div className="form-advanced-body" hidden={!advanced}>
             <Form.Item
               name="username"
-              label={t.accountForm.username}
-              rules={[{ required: true, message: t.accountForm.usernameRequired }]}
-              tooltip={tip(t.accountForm.usernameTip)}
+              label={isCloudMail ? t.accountForm.cloudmailFilterEmail : t.accountForm.username}
+              rules={isCloudMail ? [] : [{ required: true, message: t.accountForm.usernameRequired }]}
+              tooltip={tip(isCloudMail ? t.accountForm.cloudmailFilterTip : t.accountForm.usernameTip)}
             >
-              <Input autoComplete="off" disabled={isOAuth} />
+              <Input autoComplete="off" disabled={isOAuth} placeholder={isCloudMail ? t.accountForm.cloudmailFilterPlaceholder : undefined} />
             </Form.Item>
-            {/* Graph 账户不用 IMAP/SMTP，服务器字段仍保留在表单里（隐藏），保存时原样带回 */}
-            <Form.Item label={t.accountForm.imap} tooltip={tip(t.accountForm.imapTip)} hidden={isGraph}>
-              <Flex gap={8} align="center">
-                <Form.Item name="imapHost" noStyle rules={[{ required: true, message: t.accountForm.imapHostRequired }]}>
-                  <Input placeholder="imap.example.com" />
-                </Form.Item>
-                <Form.Item name="imapPort" noStyle rules={[{ required: true, message: t.accountForm.imapPortRequired }]}>
-                  <InputNumber min={1} max={65535} placeholder={t.accountForm.port} style={{ width: 96, flex: 'none' }} />
-                </Form.Item>
-                <Form.Item name="imapSecure" valuePropName="checked" noStyle>
-                  <Checkbox style={{ flex: 'none' }}>SSL/TLS</Checkbox>
-                </Form.Item>
-              </Flex>
-            </Form.Item>
-            <Form.Item label={t.accountForm.smtp} tooltip={tip(t.accountForm.smtpTip)} hidden={isGraph}>
+            {/* Graph / CloudMail 账户不用 IMAP/SMTP，服务器字段仍保留在表单里（隐藏），保存时原样带回 */}
+            {!isCloudMail && (
+              <Form.Item label={t.accountForm.imap} tooltip={tip(t.accountForm.imapTip)} hidden={isGraph}>
+                <Flex gap={8} align="center">
+                  <Form.Item name="imapHost" noStyle rules={[{ required: true, message: t.accountForm.imapHostRequired }]}>
+                    <Input placeholder="imap.example.com" />
+                  </Form.Item>
+                  <Form.Item name="imapPort" noStyle rules={[{ required: true, message: t.accountForm.imapPortRequired }]}>
+                    <InputNumber min={1} max={65535} placeholder={t.accountForm.port} style={{ width: 96, flex: 'none' }} />
+                  </Form.Item>
+                  <Form.Item name="imapSecure" valuePropName="checked" noStyle>
+                    <Checkbox style={{ flex: 'none' }}>SSL/TLS</Checkbox>
+                  </Form.Item>
+                </Flex>
+              </Form.Item>
+            )}
+            <Form.Item label={t.accountForm.smtp} tooltip={tip(t.accountForm.smtpTip)} hidden={isGraph || isCloudMail}>
               <Flex gap={8} align="center">
                 <Form.Item name="smtpHost" noStyle>
                   <Input placeholder="smtp.example.com" />
@@ -544,7 +704,11 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
               <Form.Item name="syncSinceDays" label={t.accountForm.firstSync} tooltip={tip(t.accountForm.firstSyncTip)}>
                 <HistoryRange />
               </Form.Item>
-              <Form.Item name="pollIntervalSec" label={t.accountForm.pollInterval} tooltip={tip(isGraph ? t.accountForm.pollTipGraph : t.accountForm.pollTip)}>
+              <Form.Item
+                name="pollIntervalSec"
+                label={t.accountForm.pollInterval}
+                tooltip={tip(isCloudMail ? t.accountForm.pollTipCloudmail : isGraph ? t.accountForm.pollTipGraph : t.accountForm.pollTip)}
+              >
                 <Select
                   options={[
                     { value: 0, label: defaultPoll ? t.accountForm.defaultEvery(minutes(defaultPoll)) : t.accountForm.default },
@@ -561,7 +725,13 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
                 <Alert
                   type="success"
                   showIcon
-                  title={result.graph ? t.accountForm.graphOk(result.folders.length) : t.accountForm.imapOk(result.folders.length, result.idle)}
+                  title={
+                    result.cloudmail
+                      ? t.accountForm.cloudmailOk(result.version ?? '3.x', result.mailboxes ?? 0, result.emails ?? 0)
+                      : result.graph
+                        ? t.accountForm.graphOk(result.folders.length)
+                        : t.accountForm.imapOk(result.folders.length, result.idle)
+                  }
                 />
                 {result.smtp && (
                   <Alert
@@ -576,6 +746,83 @@ export function AccountForm({ open, account, onClose }: { open: boolean; account
             ))}
         </Form>
       </div>
+      <Modal
+        open={Boolean(scanResult)}
+        title={scanResult ? t.accountForm.scanModalTitle(scanResult.primaryEmail) : ''}
+        onCancel={() => setScanResult(null)}
+        onOk={() => void applyScanSelection()}
+        okText={t.accountForm.adoptSelected(scanSelected.length)}
+        okButtonProps={{ disabled: scanSelected.length === 0, loading: applyingScan }}
+        width={600}
+        destroyOnHidden
+        styles={{ body: { maxHeight: '60vh', overflow: 'auto' } }}
+      >
+        {scanResult && scanResult.candidates.length === 0 ? (
+          <Alert type="info" showIcon title={t.accountForm.scanEmpty} />
+        ) : (
+          <Checkbox.Group
+            value={scanSelected}
+            onChange={(vals) => setScanSelected(vals.map(String))}
+            style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 12 }}
+          >
+            {ALIAS_KIND_ORDER.map((kind) => {
+              const items = (scanResult?.candidates ?? []).filter((c) => c.kind === kind);
+              if (!items.length) return null;
+              return (
+                <div key={kind}>
+                  <Flex align="center" gap={6} style={{ marginBottom: 6 }}>
+                    <Tag color={ALIAS_KIND_COLOR[kind]} style={{ marginInlineEnd: 0 }}>
+                      {t.accountForm.aliasKinds[kind]}
+                    </Tag>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {items.length}
+                    </Typography.Text>
+                  </Flex>
+                  <Flex vertical gap={4}>
+                    {items.map((c) => (
+                      <Flex
+                        key={c.email}
+                        align="center"
+                        justify="space-between"
+                        gap={8}
+                        style={{
+                          padding: '6px 8px',
+                          borderRadius: 6,
+                          border: '1px solid var(--ant-color-border-secondary)',
+                          opacity: c.alreadyConfigured ? 0.65 : 1,
+                        }}
+                      >
+                        <Checkbox value={c.email} disabled={c.alreadyConfigured}>
+                          <span style={{ fontFamily: 'monospace', fontSize: 12.5 }}>{c.email}</span>
+                        </Checkbox>
+                        <Flex align="center" gap={4} style={{ flex: 'none' }}>
+                          {c.autoAdopt && !c.alreadyConfigured && !c.ignored && (
+                            <Tag color="success" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                              {t.accountForm.recommended}
+                            </Tag>
+                          )}
+                          {c.alreadyConfigured && (
+                            <Tag style={{ marginInlineEnd: 0, fontSize: 11 }}>{t.accountForm.configured}</Tag>
+                          )}
+                          {c.ignored && !c.alreadyConfigured && (
+                            <Tag color="warning" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                              {t.accountForm.ignored}
+                            </Tag>
+                          )}
+                          <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                            {t.accountForm.aliasMsgCount(c.messageCount)}
+                            {c.sentCount > 0 ? ` · ${t.accountForm.aliasSentCount(c.sentCount)}` : ''}
+                          </Typography.Text>
+                        </Flex>
+                      </Flex>
+                    ))}
+                  </Flex>
+                </div>
+              );
+            })}
+          </Checkbox.Group>
+        )}
+      </Modal>
     </Modal>
   );
 }

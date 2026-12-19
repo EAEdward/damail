@@ -5,6 +5,7 @@ import { accounts, folders, messages, type Account, type Folder } from '../db/sc
 import { bus } from '../lib/events.js';
 import { readCapped } from '../lib/read-capped.js';
 import { ingestMessage } from '../services/ingest.js';
+import { scheduleAutoAliasPrune } from '../services/alias-discovery.js';
 import { isReauthRequired } from '../services/oauth.js';
 import { onNewMessage } from '../services/pipeline.js';
 import { describeGraphError, graphBatch, graphFetch, graphJson, GraphError } from './graph.js';
@@ -242,6 +243,7 @@ export class GraphWorker {
             .delete(messages)
             .where(and(eq(messages.accountId, this.accountId), eq(messages.folderId, folder.id), eq(messages.remoteId, item.id)));
           changed += res.rowCount ?? 0;
+          if (res.rowCount) scheduleAutoAliasPrune(this.accountId);
           continue;
         }
         const existing = await db.query.messages.findFirst({

@@ -7,6 +7,7 @@ import { accountCredentials, isReauthRequired } from '../services/oauth.js';
 import { proxyUrlById } from '../services/proxy.js';
 import { bus } from '../lib/events.js';
 import { ingestMessage } from '../services/ingest.js';
+import { scheduleAutoAliasPrune } from '../services/alias-discovery.js';
 import { onNewMessage } from '../services/pipeline.js';
 import { createImapClient, describeImapError } from './imap.js';
 import { isDefaultSynced, refreshUnread, StatusReporter } from './status.js';
@@ -280,6 +281,7 @@ export class AccountWorker {
       if (folder.uidValidity !== null && folder.uidValidity !== mb.uidValidity) {
         // UIDVALIDITY 变化：服务器重建了文件夹，本地缓存全部作废
         await db.delete(messages).where(eq(messages.folderId, folder.id));
+        scheduleAutoAliasPrune(this.accountId);
         lastUid = 0;
         modseq = null;
       }
@@ -461,7 +463,10 @@ export class AccountWorker {
           sql`${messages.uid} <> ALL(${sql.param(serverUids)}::bigint[])`,
         ),
       );
-    if (res.rowCount) bus.publish({ type: 'messages.updated', accountId: this.accountId, folderId: folder.id });
+    if (res.rowCount) {
+      scheduleAutoAliasPrune(this.accountId);
+      bus.publish({ type: 'messages.updated', accountId: this.accountId, folderId: folder.id });
+    }
   }
 
 }

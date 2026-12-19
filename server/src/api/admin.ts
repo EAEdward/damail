@@ -8,6 +8,7 @@ import { db } from '../db/index.js';
 import { accounts, apiKeys, folders, proxies, type SendAlias } from '../db/schema.js';
 import { decryptSecret, encryptSecret, generateApiKey, sha256 } from '../lib/crypto.js';
 import { syncEngine } from '../sync/engine.js';
+import { cloudmailApiKey, normalizeCloudMailBase, testCloudMailConnection } from '../sync/cloudmail.js';
 import { describeGraphError, graphJson } from '../sync/graph.js';
 import { testImapConnection } from '../sync/imap.js';
 import { accountCredentials, type Credentials } from '../services/oauth.js';
@@ -17,6 +18,14 @@ import { providers } from '../sync/providers.js';
 import { iconDomain, senderIcon } from '../services/sender-icons.js';
 import { L } from '../i18n/index.js';
 import { removeAccountRaw } from '../services/raw-gc.js';
+import {
+  addIgnoredAliases,
+  applyScannedAliases,
+  autoScanAllAccounts,
+  inferAliasKind,
+  removeIgnoredAliases,
+  scanAccountAliases,
+} from '../services/alias-discovery.js';
 
 const sendAliasInput = z.object({
   email: z
@@ -24,6 +33,8 @@ const sendAliasInput = z.object({
     .trim()
     .email({ error: () => L('别名邮箱格式不正确', 'Invalid alias email address') }),
   name: z.string().trim().max(100).nullish(),
+  kind: z.enum(['alias', 'plus', 'domain', 'relay', 'disposable']).optional(),
+  source: z.enum(['manual', 'auto']).optional(),
 });
 
 const accountInput = z.object({
@@ -33,20 +44,21 @@ const accountInput = z.object({
     .trim()
     .email({ error: () => L('邮箱格式不正确', 'Invalid email address') }),
   displayName: z.string().trim().max(100).nullish(),
-  aliases: z.array(sendAliasInput).max(50).default([]),
+  aliases: z.array(sendAliasInput).max(500).default([]),
   provider: z.string().default('custom'),
+  protocol: z.enum(['imap', 'graph', 'cloudmail']).default('imap'),
   color: z.string().nullish(),
   imapHost: z
     .string()
     .trim()
-    .min(1, { error: () => L('请填写 IMAP 服务器', 'Enter the IMAP server') }),
-  imapPort: z.coerce.number().int().min(1).max(65535),
-  imapSecure: z.boolean(),
+    .min(1, { error: () => L('请填写服务器地址', 'Enter the server address') }),
+  imapPort: z.coerce.number().int().min(1).max(65535).default(993),
+  imapSecure: z.boolean().default(true),
   smtpHost: z.string().trim().nullish(),
   smtpPort: z.coerce.number().int().min(1).max(65535).nullish(),
   smtpSecure: z.boolean().nullish(),
-  username: z.string().trim().min(1),
-  secret: z.string().min(1, { error: () => L('请填写授权码 / 密码', 'Enter the authorization code / password') }),
+  username: z.string().trim().default(''),
+  secret: z.string().min(1, { error: () => L('请填写授权码 / 密码 / API Key', 'Enter the authorization code / password / API Key') }),
   // 0 表示全部历史；显式天数仍保留合理上限。
   syncSinceDays: z.coerce.number().int().min(0).max(36500).default(90),
   // 轮询间隔（秒），null 用默认；最短 1 分钟，避免频繁连接被邮件服务商限流
@@ -66,6 +78,10 @@ const accountUpdate = accountInput.partial().extend({
   // Zod 4 的 optional 字段仍会应用内层 default；PATCH 缺失字段必须保持原值。
   aliases: accountInput.shape.aliases.unwrap().optional(),
   provider: accountInput.shape.provider.unwrap().optional(),
+  protocol: accountInput.shape.protocol.unwrap().optional(),
+  imapPort: accountInput.shape.imapPort.unwrap().optional(),
+  imapSecure: accountInput.shape.imapSecure.unwrap().optional(),
+  username: accountInput.shape.username.unwrap().optional(),
   syncSinceDays: accountInput.shape.syncSinceDays.unwrap().optional(),
   enabled: accountInput.shape.enabled.unwrap().optional(),
   secret: z.string().optional(),
@@ -88,7 +104,9 @@ function normalizeAliases(
     }
     seen.add(email);
     const name = item.name?.trim();
-    out.push(name ? { email, name } : { email });
+    const kind = item.kind ?? inferAliasKind(email, primary);
+    const source = item.source ?? 'manual';
+    out.push({ email, ...(name ? { name } : {}), kind, source });
   }
   return { ok: true, aliases: out };
 }
@@ -128,12 +146,25 @@ export const adminRoutes = new Hono<AppEnv>()
   })
   .post('/accounts/test', async (c) => {
     const body = await c.req.json().catch(() => ({}));
+    const existing = body.id ? await db.query.accounts.findFirst({ where: eq(accounts.id, Number(body.id)) }) : null;
+    if (body.protocol === 'cloudmail' || existing?.protocol === 'cloudmail') {
+      let apiKey = body.secret ? String(body.secret) : '';
+      if (!apiKey && existing) {
+        try {
+          apiKey = cloudmailApiKey(existing);
+        } catch (err) {
+          return c.json({ ok: false, error: (err as Error).message });
+        }
+      }
+      const baseUrl = String(body.imapHost || existing?.imapHost || '');
+      const proxy = await proxyUrlById(Number(body.proxyId) || existing?.proxyId || null);
+      return c.json(await testCloudMailConnection(baseUrl, apiKey, proxy));
+    }
     // 编辑已有账户时可以不重新输入密码
     let creds: Credentials | undefined = body.secret ? { password: String(body.secret) } : undefined;
-    if (!creds && body.id) {
-      const existing = await db.query.accounts.findFirst({ where: eq(accounts.id, Number(body.id)) });
+    if (!creds && existing) {
       // Graph 账户没有 IMAP/SMTP，直接列文件夹试一下（代理按表单里当前选的）
-      if (existing?.protocol === 'graph') {
+      if (existing.protocol === 'graph') {
         try {
           const page = await graphJson<{ value: Array<{ displayName: string }> }>(
             { ...existing, proxyId: Number(body.proxyId) || null },
@@ -144,12 +175,10 @@ export const adminRoutes = new Hono<AppEnv>()
           return c.json({ ok: false, error: describeGraphError(err) });
         }
       }
-      if (existing) {
-        try {
-          creds = await accountCredentials(existing);
-        } catch (err) {
-          return c.json({ ok: false, error: (err as Error).message });
-        }
+      try {
+        creds = await accountCredentials(existing);
+      } catch (err) {
+        return c.json({ ok: false, error: (err as Error).message });
       }
     }
     if (!body.imapHost || !body.username || !creds)
@@ -181,12 +210,57 @@ export const adminRoutes = new Hono<AppEnv>()
     const primaryEmail = data.email.toLowerCase();
     const normalized = normalizeAliases(aliases, primaryEmail);
     if (!normalized.ok) return c.json({ error: normalized.error }, 400);
-    const [row] = await db
-      .insert(accounts)
-      .values({ ...data, email: primaryEmail, aliases: normalized.aliases, secretEnc: encryptSecret(secret) })
-      .returning();
+    const isCloudMail = data.protocol === 'cloudmail';
+    if (!isCloudMail && !data.username.trim()) {
+      return c.json({ error: L('请填写登录用户名', 'Enter the username') }, 400);
+    }
+    const values = isCloudMail
+      ? {
+          ...data,
+          email: primaryEmail,
+          provider: 'cloudmail',
+          protocol: 'cloudmail',
+          authType: 'apikey',
+          imapHost: normalizeCloudMailBase(data.imapHost),
+          imapPort: 443,
+          imapSecure: true,
+          smtpHost: null,
+          smtpPort: null,
+          smtpSecure: null,
+          username: data.username.trim(),
+          aliases: normalized.aliases,
+          secretEnc: encryptSecret(secret),
+        }
+      : { ...data, email: primaryEmail, username: data.username.trim(), aliases: normalized.aliases, secretEnc: encryptSecret(secret) };
+    const [row] = await db.insert(accounts).values(values).returning();
     if (row!.enabled) syncEngine.startAccount(row!.id);
     return c.json(publicAccount(row!), 201);
+  })
+  .post('/accounts/scan-aliases', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { apply?: boolean };
+    const result = await autoScanAllAccounts({ apply: Boolean(body.apply) });
+    return c.json(result);
+  })
+  .post('/accounts/:id/scan-aliases', async (c) => {
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: L('无效的邮箱 ID', 'Invalid account ID') }, 400);
+    const parsed = z
+      .object({
+        apply: z.boolean().optional(),
+        includeEmails: z.array(z.string().trim()).max(100).optional(),
+        ignoreEmails: z.array(z.string().trim()).max(100).optional(),
+      })
+      .safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) return c.json(badRequest(parsed.error), 400);
+    const { apply, includeEmails, ignoreEmails } = parsed.data;
+    if (apply || includeEmails?.length || ignoreEmails?.length) {
+      const res = await applyScannedAliases(id, { includeEmails, ignoreEmails });
+      if (!res) return c.json({ error: 'not found' }, 404);
+      return c.json(res);
+    }
+    const scan = await scanAccountAliases(id);
+    if (!scan) return c.json({ error: 'not found' }, 404);
+    return c.json(scan);
   })
   .patch('/accounts/:id', async (c) => {
     const id = Number(c.req.param('id'));
@@ -202,11 +276,32 @@ export const adminRoutes = new Hono<AppEnv>()
       const normalized = normalizeAliases(aliases, effectiveEmail);
       if (!normalized.ok) return c.json({ error: normalized.error }, 400);
       patch.aliases = normalized.aliases;
+      const nextSet = new Set(normalized.aliases.map((a) => a.email.toLowerCase()));
+      const prevList = existing.aliases ?? [];
+      const prevSet = new Set(prevList.map((a) => a.email.toLowerCase()));
+      const removedAuto = prevList
+        .filter((a) => a.source === 'auto' && !nextSet.has(a.email.toLowerCase()))
+        .map((a) => a.email);
+      const newlyAdded = normalized.aliases
+        .filter((a) => !prevSet.has(a.email.toLowerCase()))
+        .map((a) => a.email);
+      if (removedAuto.length) await addIgnoredAliases(id, removedAuto);
+      if (newlyAdded.length) await removeIgnoredAliases(id, newlyAdded);
     } else if (data.email && existing.aliases.some((a) => a.email.toLowerCase() === effectiveEmail)) {
       patch.aliases = existing.aliases.filter((a) => a.email.toLowerCase() !== effectiveEmail);
     }
-    // 填了新密码就改回密码认证和 IMAP 收信（OAuth 账户重新授权走 /api/oauth）
-    if (secret) Object.assign(patch, { secretEnc: encryptSecret(secret), authType: 'password', protocol: 'imap' });
+    const effectiveProtocol = data.protocol ?? existing.protocol;
+    if (effectiveProtocol === 'cloudmail' && data.imapHost) {
+      patch.imapHost = normalizeCloudMailBase(data.imapHost);
+    }
+    // 填了新密钥：CloudMail 账户保持 apikey/cloudmail；其余账户改回密码认证和 IMAP 收信（OAuth 账户重新授权走 /api/oauth）
+    if (secret) {
+      if (effectiveProtocol === 'cloudmail') {
+        Object.assign(patch, { secretEnc: encryptSecret(secret), authType: 'apikey', protocol: 'cloudmail', provider: 'cloudmail' });
+      } else {
+        Object.assign(patch, { secretEnc: encryptSecret(secret), authType: 'password', protocol: 'imap' });
+      }
+    }
     const backfill =
       data.syncSinceDays !== undefined && existing.syncSinceDays !== 0 &&
       (data.syncSinceDays === 0 || data.syncSinceDays > existing.syncSinceDays);

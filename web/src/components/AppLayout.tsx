@@ -65,7 +65,7 @@ import { useAccounts, useCategories, useDraftList, useFolders, useLabels, useLiv
 import { useNewRelease } from '../hooks/updates';
 import { DRAFT_TABS, defaultDraftTab } from '../pages/OutboxPage';
 import { accountAddresses, accountIconDomain, colorFor, folderLabel, sortFolders } from '../lib/format';
-import { categoryOfQuery, categoryQuery, labelOfQuery, labelQuery, toOfQuery, toQuery } from '../lib/search';
+import { categoryOfQuery, categoryQuery, labelOfQuery, labelQuery } from '../lib/search';
 import { CATEGORY_META } from './Insight';
 import { labelHasName, labelName } from './Labels';
 import { AccountSettingsModal } from './AccountSettings';
@@ -323,19 +323,31 @@ function Shell({ username }: { username: string }) {
     const labelName = !params.get('account') && labelOfQuery(params.get('q'));
     const label = labelName && labels.data?.find((l) => labelHasName(l, labelName));
     if (label) return `lbl:${label.id}`;
-    if (params.get('account')) {
-      const alias = toOfQuery(params.get('q'));
-      const acc = accounts.data?.find((a) => String(a.id) === params.get('account'));
-      if (alias && acc) {
-        const addrs = accountAddresses(acc);
-        if (addrs.length > 1 && addrs.some((x) => x.toLowerCase() === alias.toLowerCase())) {
-          return `alias:${acc.id}:${alias.toLowerCase()}`;
-        }
-      }
-      return `account:${params.get('account')}`;
-    }
+    if (params.get('account')) return `account:${params.get('account')}`;
     return `view:${params.get('view') ?? 'inbox'}`;
-  }, [location.pathname, params, pendingCount, labels.data, accounts.data]);
+  }, [location.pathname, params, pendingCount, labels.data]);
+
+  const lastAutoExpandKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (!accounts.data || !folders.data) return;
+    if (lastAutoExpandKey.current === selectedKey) return;
+    lastAutoExpandKey.current = selectedKey;
+    let accId: number | undefined;
+    if (selectedKey.startsWith('account:')) accId = Number(selectedKey.slice('account:'.length));
+    else if (selectedKey.startsWith('folder:')) accId = folders.data.find((x) => String(x.id) === selectedKey.slice('folder:'.length))?.accountId;
+    if (!accId) return;
+    const neededKey = `acc:${accId}`;
+    setOpenKeys((prev) => {
+      if (prev.includes(neededKey)) return prev;
+      const next = [...prev, neededKey];
+      try {
+        localStorage.setItem(OPEN_KEYS, JSON.stringify(next));
+      } catch {
+        // 存不下只影响下次打开时的展开状态
+      }
+      return next;
+    });
+  }, [selectedKey, accounts.data, folders.data]);
 
   const section = sectionOf(location.pathname);
   // 切回某个分区时回到上次在这个分区看的页面（手机 /manage 聚合页不覆盖桌面的默认设置子页）
@@ -347,10 +359,26 @@ function Shell({ username }: { username: string }) {
       lastWorkspacePath.current = location.pathname + location.search;
     }
   }, [section, location.pathname, location.search]);
+  const openAssistant = () => {
+    const activeThread = section === 'mail' ? params.get('thread') : null;
+    if (activeThread) {
+      navigate(`/assistant?thread=${encodeURIComponent(activeThread)}`);
+      return;
+    }
+    if (section === 'mail' || section === 'assistant') {
+      navigate('/assistant');
+      return;
+    }
+    navigate(lastPath.current.assistant);
+  };
   const openSection = (next: Section) => {
     if (!mobile && collapsed && hasPanel(next)) {
       if (tablet) setCollapsed(false);
       else toggleCollapsed(false);
+    }
+    if (next === 'assistant') {
+      openAssistant();
+      return;
     }
     if (next !== section) navigate(lastPath.current[next]);
   };
@@ -374,6 +402,7 @@ function Shell({ username }: { username: string }) {
       const syncedFolders = sortFolders((folders.data ?? []).filter((f) => f.accountId === a.id && f.syncEnabled));
       const inboxTotal = syncedFolders.filter(isInboxFolder).reduce((n, f) => n + f.localCount, 0);
       const addrs = accountAddresses(a);
+      const aliasHint = addrs.length > 1 ? ` · ${addrs.length} 个地址` : '';
       return {
         key: `acc:${a.id}`,
         icon: (
@@ -391,7 +420,7 @@ function Shell({ username }: { username: string }) {
           </span>
         ),
         label: (
-          <Tooltip title={`${a.email} · ${t.layout.accountStatus[a.status]}${a.lastError ? `：${a.lastError}` : ''}`} placement="right">
+          <Tooltip title={`${a.email}${aliasHint} · ${t.layout.accountStatus[a.status]}${a.lastError ? `：${a.lastError}` : ''}`} placement="right">
             <Flex justify="space-between" align="center" gap={8}>
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{a.name}</span>
               {!openKeys.includes(`acc:${a.id}`) && a.inboxUnread > 0 && <span style={{ marginInlineEnd: 18 }}>{unreadMark(a.inboxUnread)}</span>}
@@ -409,17 +438,6 @@ function Shell({ username }: { username: string }) {
               </Flex>
             ),
           },
-          ...(addrs.length > 1
-            ? addrs.map((addr) => ({
-                key: `alias:${a.id}:${addr.toLowerCase()}`,
-                icon: <MailOutlined />,
-                label: (
-                  <Tooltip title={addr} placement="right">
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', display: 'block' }}>{addr}</span>
-                  </Tooltip>
-                ),
-              }))
-            : []),
           ...syncedFolders
             .filter((f) => !isInboxFolder(f))
             .map((f) => ({
@@ -621,15 +639,6 @@ function Shell({ username }: { username: string }) {
   const urlOf = (key: string): string | null => {
     if (key.startsWith('/')) return key;
     const next = new URLSearchParams();
-    if (key.startsWith('alias:')) {
-      const rest = key.slice(6);
-      const sep = rest.indexOf(':');
-      if (sep > 0) {
-        next.set('account', rest.slice(0, sep));
-        next.set('q', toQuery(rest.slice(sep + 1)));
-      }
-      return `/mail${next.size ? `?${next}` : ''}`;
-    }
     const [kind, value] = key.split(':');
     if (kind === 'view' && value !== 'inbox') next.set('view', value!);
     if (kind === 'account' || kind === 'acc') next.set('account', value!);
@@ -651,8 +660,24 @@ function Shell({ username }: { username: string }) {
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   useEffect(() => setPendingKey(null), [location.key]);
   const onClick: MenuProps['onClick'] = ({ key }) => {
-    const url = urlOf(key);
+    let url = urlOf(key);
     if (!url) return;
+    // 在同一个账户下切文件夹时，正交保留当前选中的别名筛选
+    const currentAlias = params.get('alias')?.trim();
+    if (currentAlias && (key.startsWith('account:') || key.startsWith('folder:'))) {
+      const currentFolderId = params.get('folder');
+      const currentAccId = currentFolderId
+        ? folders.data?.find((f) => String(f.id) === currentFolderId)?.accountId
+        : params.get('account')
+          ? Number(params.get('account'))
+          : undefined;
+      const targetAccId = key.startsWith('account:')
+        ? Number(key.slice('account:'.length))
+        : folders.data?.find((f) => String(f.id) === key.slice('folder:'.length))?.accountId;
+      if (currentAccId !== undefined && currentAccId === targetAccId) {
+        url += `${url.includes('?') ? '&' : '?'}alias=${encodeURIComponent(currentAlias)}`;
+      }
+    }
     if (key !== selectedKey) setPendingKey(key);
     navigate(url);
     if (tablet) setCollapsed(true);
@@ -1121,7 +1146,7 @@ function Shell({ username }: { username: string }) {
               type="button"
               className={`mobile-tab${section === 'assistant' ? ' active' : ''}`}
               aria-current={section === 'assistant' ? 'page' : undefined}
-              onClick={() => navigate(section === 'assistant' ? '/assistant' : lastPath.current.assistant)}
+              onClick={openAssistant}
               onPointerEnter={preloadAssistant}
             >
               <span className="mobile-tab-icon">

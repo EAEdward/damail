@@ -11,6 +11,7 @@ import { db } from '../db/index.js';
 import { accounts, drafts, messages, type Account, type Address, type Draft, type DraftAttachment, type Message } from '../db/schema.js';
 import { audit } from '../lib/audit.js';
 import { bus } from '../lib/events.js';
+import { baseCanonicalEmail } from './account-aliases.js';
 import { ActionError } from './actions.js';
 import { parseRaw, readRaw } from './ingest.js';
 import { inScope } from './mail.js';
@@ -207,14 +208,37 @@ function replyDefaults(msg: Message, mode: DraftMode, account: Account) {
   const cc = mode === 'replyAll' ? dedupe([...(fromSelf ? [] : msg.to), ...msg.cc], [...own, ...to.map((a) => a.address!)]) : [];
   // 自动选择发件别名：回复自己发出的邮件优先沿用原发件别名；否则在原邮件 To、Cc 中按顺序找第一个命中的自有地址
   let matchedAlias: (typeof aliases)[number] | undefined;
+  let matchedExplicit = false;
   if (fromSelf) {
     if (msgFrom && msgFrom !== primary) matchedAlias = aliasByLower.get(msgFrom);
+    matchedExplicit = true;
   } else {
     for (const addr of [...msg.to, ...msg.cc]) {
       const lower = addr.address?.toLowerCase();
       if (!lower || !ownSet.has(lower)) continue;
       if (lower !== primary) matchedAlias = aliasByLower.get(lower);
+      matchedExplicit = true;
       break;
+    }
+    // 密送或转发进邮箱的邮件，从投递别名头反查匹配的发件别名
+    if (!matchedExplicit) {
+      const primaryBase = baseCanonicalEmail(primary);
+      for (const rawAddr of [...msg.to.map((a) => a.address), ...msg.cc.map((a) => a.address), ...(msg.listInfo?.deliveredTo ?? [])]) {
+        const lower = rawAddr?.trim().toLowerCase();
+        if (!lower) continue;
+        if (ownSet.has(lower)) {
+          if (lower !== primary) matchedAlias = aliasByLower.get(lower);
+          break;
+        }
+        const b = baseCanonicalEmail(lower);
+        if (!b) continue;
+        if (b === primaryBase) break;
+        const hit = aliases.find((a) => baseCanonicalEmail(a.email) === b);
+        if (hit) {
+          matchedAlias = hit;
+          break;
+        }
+      }
     }
   }
   return {

@@ -13,6 +13,7 @@ import { withBodyUnsubscribe } from '../lib/body-unsubscribe.js';
 import { parseListHeaders } from '../lib/list-headers.js';
 import { stripNul } from '../lib/strip-nul.js';
 import { ActionError } from './actions.js';
+import { scheduleAutoAliasCheck } from './alias-discovery.js';
 import { markRawInUse } from './raw-gc.js';
 import { L } from '../i18n/index.js';
 
@@ -217,7 +218,7 @@ export async function ingestMessage(input: IncomingMessage): Promise<{ id: numbe
     .join('\n')
     .slice(0, 30000);
 
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const threadId = await resolveThreadId(tx, input.accountId, messageId, refs, input.gmThreadId);
     const values = {
       accountId: input.accountId,
@@ -261,4 +262,8 @@ export async function ingestMessage(input: IncomingMessage): Promise<{ id: numbe
       .returning({ id: messages.id, inserted: sql<boolean>`(xmax = 0)` });
     return { id: row!.id, inserted: row!.inserted, date };
   });
+  if (result.inserted && (listInfo.deliveredTo?.length || from?.address)) {
+    scheduleAutoAliasCheck(input.accountId);
+  }
+  return result;
 }

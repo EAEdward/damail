@@ -11,6 +11,7 @@ import { channels, type Draft } from '../db/schema.js';
 import { CATEGORIES } from '../services/ai.js';
 import { addIgnored, listContacts, listIgnored, removeIgnored } from '../services/contacts.js';
 import {
+  ACTION_TYPES,
   assertRuleScope,
   createRule,
   deleteRule,
@@ -855,8 +856,9 @@ const makeRuleFields = () => ({
   actions: z
     .array(
       z.object({
-        type: z.enum(['mark_read', 'star', 'archive', 'trash', 'junk', 'move', 'notify', 'ai_reply']),
+        type: z.enum(ACTION_TYPES),
         folder_id: z.number().int().optional().describe(L('move 的目标文件夹', 'Target folder for move')),
+        label_id: z.number().int().optional().describe(L('add_label 的标签 ID', 'Label ID for add_label')),
         channel_id: z.number().int().optional().describe(L('notify 的渠道（list_channels）', 'Channel for notify (list_channels)')),
         instruction: z.string().optional().describe(L('ai_reply 的回复要求，生成的草稿需用户审批', 'Reply instructions for ai_reply; generated drafts need user approval')),
       }),
@@ -876,7 +878,13 @@ function toRuleInput(a: RuleArgs) {
   if (a.match !== undefined) out.match = a.match;
   if (a.conditions !== undefined) out.conditions = a.conditions;
   if (a.actions !== undefined)
-    out.actions = a.actions.map((x) => ({ type: x.type, folderId: x.folder_id, channelId: x.channel_id, instruction: x.instruction }));
+    out.actions = a.actions.map((x) => ({
+      type: x.type,
+      folderId: x.folder_id,
+      labelId: x.label_id,
+      channelId: x.channel_id,
+      instruction: x.instruction,
+    }));
   if (a.stop_processing !== undefined) out.stopProcessing = a.stop_processing;
   return out;
 }

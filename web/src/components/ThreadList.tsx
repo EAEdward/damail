@@ -17,7 +17,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, threadBatchAction, withCopies, type ThreadBatchAction, type ThreadSummary } from '../api';
 import { t } from '../i18n';
 import { useAccounts, useFolders } from '../hooks/data';
-import { colorFor, shortDate } from '../lib/format';
+import { accountAddresses, colorFor, shortAliasLabel, shortDate } from '../lib/format';
 import { WaitingLine } from './FollowUp';
 import { InsightTags } from './Insight';
 import { LabelTags } from './Labels';
@@ -29,6 +29,7 @@ type Props = {
   view: string;
   accountId: string | null;
   folderId: string | null;
+  alias?: string | null;
   /** 当前是「已删除」文件夹，删除按钮改为彻底删除 */
   inTrash?: boolean;
   /** 垃圾邮件文件夹或所有邮箱的垃圾邮件视图：归档换成「移回收件箱」 */
@@ -64,7 +65,7 @@ function useElementHeight<T extends HTMLElement>(enabled = true) {
   return [ref, height] as const;
 }
 
-export function ThreadList({ view, accountId, folderId, inTrash, inJunk, q, selected, onSelect, onRemoved, unreadOnly, onUnreadOnly }: Props) {
+export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, q, selected, onSelect, onRemoved, unreadOnly, onUnreadOnly }: Props) {
   const { token } = theme.useToken();
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
@@ -89,6 +90,8 @@ export function ThreadList({ view, accountId, folderId, inTrash, inJunk, q, sele
   }, [accountId, folderId, accountById, folders.data]);
   const enabledAccounts = useMemo(() => (accounts.data ?? []).filter((a) => a.enabled), [accounts.data]);
   const targetAccounts = scopedToSingle ? (targetAccount?.enabled ? [targetAccount] : []) : enabledAccounts;
+  const targetAddrs = useMemo(() => (targetAccount ? accountAddresses(targetAccount) : []), [targetAccount]);
+  const showAliasPill = Boolean(scopedToSingle && !alias && targetAccount && targetAddrs.length > 1);
   const canSync = targetAccounts.length > 0;
   const [syncRequesting, setSyncRequesting] = useState(false);
   const syncing = syncRequesting || targetAccounts.some((a) => a.status === 'syncing');
@@ -118,13 +121,14 @@ export function ThreadList({ view, accountId, folderId, inTrash, inJunk, q, sele
   const apiQ = unread ? `${q} is:unread`.trim() : q;
 
   const query = useInfiniteQuery({
-    queryKey: ['threads', { view, accountId, folderId, q: apiQ }],
+    queryKey: ['threads', { view, accountId, folderId, alias: alias ?? null, q: apiQ }],
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) => {
       const p = new URLSearchParams();
       if (!folderId && !accountId) p.set('view', view);
       if (accountId) p.set('account', accountId);
       if (folderId) p.set('folder', folderId);
+      if (alias) p.set('alias', alias);
       if (apiQ) p.set('q', apiQ);
       if (pageParam) p.set('cursor', pageParam);
       p.set('limit', '50');
@@ -456,11 +460,21 @@ export function ThreadList({ view, accountId, folderId, inTrash, inJunk, q, sele
                   </Typography.Text>
                 )}
               </div>
-              {(Boolean(th.insight?.category || th.insight?.needsReply || th.risk) || th.labels.length > 0 || (multiAccount && th.accountIds.length > 0)) && (
+              {(Boolean(th.insight?.category || th.insight?.needsReply || th.risk) ||
+                th.labels.length > 0 ||
+                Boolean(showAliasPill && th.alias) ||
+                (!showAliasPill && multiAccount && th.accountIds.length > 0)) && (
                 <div className="thread-tags thread-tags-mobile" style={{ marginTop: 4 }}>
                   <InsightTags insight={th.insight} risk={th.risk} />
                   <LabelTags labels={th.labels} />
-                  {multiAccount &&
+                  {showAliasPill && th.alias && (
+                    <span className="thread-alias-pill" title={th.alias}>
+                      <i style={{ background: colorFor(th.alias.toLowerCase()) }} />
+                      <span>{shortAliasLabel(th.alias, targetAddrs)}</span>
+                    </span>
+                  )}
+                  {!showAliasPill &&
+                    multiAccount &&
                     th.accountIds.map((id) => {
                       const acc = accountById.get(id);
                       return acc ? (
@@ -494,7 +508,14 @@ export function ThreadList({ view, accountId, folderId, inTrash, inJunk, q, sele
                 <span className="thread-tags">
                   <InsightTags insight={th.insight} risk={th.risk} />
                   <LabelTags labels={th.labels} />
-                  {multiAccount &&
+                  {showAliasPill && th.alias && (
+                    <span className="thread-alias-pill" title={th.alias}>
+                      <i style={{ background: colorFor(th.alias.toLowerCase()) }} />
+                      <span>{shortAliasLabel(th.alias, targetAddrs)}</span>
+                    </span>
+                  )}
+                  {!showAliasPill &&
+                    multiAccount &&
                     th.accountIds.map((id) => {
                       const acc = accountById.get(id);
                       return acc ? (

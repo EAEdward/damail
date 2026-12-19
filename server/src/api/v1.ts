@@ -145,6 +145,7 @@ export const v1Routes = new Hono<AppEnv>()
         view: view && THREAD_VIEWS.has(view) ? view : undefined,
         accountId: num(c.req.query('account')),
         folderId: num(c.req.query('folder')),
+        alias: c.req.query('alias')?.trim() || undefined,
         q: c.req.query('q'),
         cursor: c.req.query('cursor'),
         limit: num(c.req.query('limit')),
@@ -163,6 +164,7 @@ export const v1Routes = new Hono<AppEnv>()
         view: view && VIEWS.has(view) ? view : undefined,
         accountId: num(c.req.query('account')),
         folderId: num(c.req.query('folder')),
+        alias: c.req.query('alias')?.trim() || undefined,
         q: c.req.query('q'),
         cursor: c.req.query('cursor'),
         limit: num(c.req.query('limit')),
@@ -333,6 +335,7 @@ export const v1Routes = new Hono<AppEnv>()
         view: z.string().optional(),
         account: z.number().int().optional(),
         folder: z.number().int().optional(),
+        alias: z.string().max(320).optional(),
         q: z.string().max(2000).optional(),
       })
       .parse(await body(c));
@@ -342,6 +345,7 @@ export const v1Routes = new Hono<AppEnv>()
       view: input.view && THREAD_VIEWS.has(input.view as View) ? (input.view as View) : undefined,
       accountId: input.account,
       folderId: input.folder,
+      alias: input.alias?.trim() || undefined,
       q: input.q,
     });
     if (c.var.auth.kind === 'session') skipRequestAudit();

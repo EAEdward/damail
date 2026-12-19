@@ -91,8 +91,8 @@ describe('账户发件别名 CRUD 与校验', () => {
     assert.equal(res.status, 200);
     const updated = (await res.json()) as { aliases: Array<{ email: string; name?: string }> };
     assert.deepEqual(updated.aliases, [
-      { email: 'sales@company.test', name: 'Sales Team' },
-      { email: 'support@company.test' },
+      { email: 'sales@company.test', name: 'Sales Team', kind: 'domain', source: 'manual' },
+      { email: 'support@company.test', kind: 'domain', source: 'manual' },
     ]);
 
     // 不带 aliases 的 PATCH 必须保持原别名不变
@@ -178,7 +178,7 @@ describe('账户发件别名 CRUD 与校验', () => {
     );
     assert.equal(postOk.status, 201);
     const createdAcc = (await postOk.json()) as { id: number; aliases: Array<{ email: string; name?: string }> };
-    assert.deepEqual(createdAcc.aliases, [{ email: 'info@post-ok.test', name: 'Info' }]);
+    assert.deepEqual(createdAcc.aliases, [{ email: 'info@post-ok.test', name: 'Info', kind: 'domain', source: 'manual' }]);
     // 清理临时账户，不影响后续用例
     await web.request(`/api/admin/accounts/${createdAcc.id}`, {
       method: 'DELETE',

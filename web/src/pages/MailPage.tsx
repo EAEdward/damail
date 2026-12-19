@@ -1,9 +1,9 @@
-import { CloseOutlined, DownOutlined, EditOutlined, InboxOutlined, SearchOutlined, SyncOutlined } from '@ant-design/icons';
+import { CloseOutlined, DownOutlined, EditOutlined, InboxOutlined, ScanOutlined, SearchOutlined, SyncOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
-import { App, Button, Drawer, Empty, Flex, Grid, Splitter, Typography, theme } from 'antd';
-import { useEffect, useMemo, useState } from 'react';
+import { App, Button, Drawer, Empty, Flex, Grid, Input, Popover, Splitter, Tag, Typography, theme } from 'antd';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { api } from '../api';
+import { api, type AliasKind } from '../api';
 import { AiSearchResults } from '../components/AiSearchResults';
 import { useCompose } from '../components/Compose';
 import { CATEGORY_META } from '../components/Insight';
@@ -14,12 +14,14 @@ import { ThreadList } from '../components/ThreadList';
 import { ThreadView } from '../components/ThreadView';
 import { useAccounts, useFolders, useLabels, useStats } from '../hooks/data';
 import { t, useLocale } from '../i18n';
-import { accountAddresses, accountIconDomain, colorFor, folderLabel, sortFolders } from '../lib/format';
+import { accountAddresses, accountIconDomain, colorFor, folderLabel, shortAliasLabel, sortFolders } from '../lib/format';
 import { useIsMobile } from '../lib/responsive';
-import { categoryOfQuery, categoryQuery, labelOfQuery, labelQuery, localizeQuery, normalizeQuery, toOfQuery, toQuery } from '../lib/search';
+import { categoryOfQuery, categoryQuery, labelOfQuery, labelQuery, localizeQuery, normalizeQuery, toOfQuery } from '../lib/search';
 
 const QUICK_VIEWS = ['inbox', 'unread', 'important', 'waiting', 'starred', 'sent'] as const;
 const SHEET_CATEGORIES = ['finance', 'shipping', 'verification', 'work', 'personal', 'social', 'notification', 'marketing'] as const;
+const ALIAS_GROUP_ORDER: AliasKind[] = ['alias', 'domain', 'plus', 'relay', 'disposable'];
+const MAX_INLINE_ALIASES = 6;
 
 export function MailPage() {
   const { token } = theme.useToken();
@@ -48,25 +50,38 @@ export function MailPage() {
   const unreadOnly = params.get('filter') === 'unread';
 
   const [sheetOpen, setSheetOpen] = useState(false);
-  const aliasFilter = accountId && !aiMode ? toOfQuery(q) : null;
-  const [searchOpen, setSearchOpen] = useState(Boolean(q) && !aliasFilter);
+  const [moreAliasesOpen, setMoreAliasesOpen] = useState(false);
+  const [aliasSearch, setAliasSearch] = useState('');
+  const [scanningAccountAliases, setScanningAccountAliases] = useState(false);
+  const aliasParam = !aiMode ? (params.get('alias')?.trim() || null) : null;
+  const aliasFilter = aliasParam ?? (accountId && !aiMode ? toOfQuery(q) : null);
+  const [searchOpen, setSearchOpen] = useState(Boolean(q) && !(!aliasParam && accountId && !aiMode && Boolean(toOfQuery(q))));
   useEffect(() => {
-    if (q && !aliasFilter) setSearchOpen(true);
-  }, [q, aliasFilter]);
+    if (q && !(!aliasParam && accountId && !aiMode && Boolean(toOfQuery(q)))) setSearchOpen(true);
+  }, [q, aliasParam, accountId, aiMode]);
 
   const folder = folderId ? folders.data?.find((x) => String(x.id) === folderId) : undefined;
   const inTrash = folder?.specialUse === '\\Trash';
   // 某个邮箱的垃圾邮件文件夹，或所有邮箱的垃圾邮件视图：列表上的「归档」换成「移回收件箱」
   const inJunk = folder ? folder.specialUse === '\\Junk' : !accountId && view === 'junk';
   // 全部邮箱视图：同一封邮件收到多个邮箱时列表里合成一条（和服务端 listThreads 的判断一致）
-  const merged = !accountId && !folderId && !aiMode;
+  const merged = !accountId && !folderId && !aliasParam && !aiMode;
 
   const activeAccountId = folder ? folder.accountId : accountId ? Number(accountId) : null;
   const activeAccount = activeAccountId ? (accounts.data?.find((a) => a.id === activeAccountId) ?? null) : null;
+  const matchedAliasAddr =
+    activeAccount && aliasFilter
+      ? accountAddresses(activeAccount).find((x) => x.toLowerCase() === aliasFilter.toLowerCase())
+      : undefined;
   const enabledAccounts = useMemo(() => (accounts.data ?? []).filter((a) => a.enabled), [accounts.data]);
   const targetAccounts = activeAccountId ? (activeAccount?.enabled ? [activeAccount] : []) : enabledAccounts;
   const canSync = targetAccounts.length > 0;
-  const startCompose = () => compose({ mode: 'new', accountId: activeAccountId ?? accounts.data?.[0]?.id });
+  const startCompose = () =>
+    compose({
+      mode: 'new',
+      accountId: activeAccountId ?? accounts.data?.[0]?.id,
+      ...(matchedAliasAddr ? { fromAddress: matchedAliasAddr } : {}),
+    });
   const [syncRequesting, setSyncRequesting] = useState(false);
   const syncing = syncRequesting || targetAccounts.some((a) => a.status === 'syncing');
 
@@ -100,12 +115,14 @@ export function MailPage() {
     const label = labels.data?.find((l) => labelHasName(l, labelName));
     title = t.mail.labelTitle(label ? nameOf(label) : labelName);
   } else if (aliasFilter) {
-    const accName = accounts.data?.find((a) => String(a.id) === accountId)?.name;
-    title = mobile || !accName ? aliasFilter : `${accName} · ${aliasFilter}`;
+    const displayAlias = matchedAliasAddr ?? aliasFilter;
+    const accName = activeAccount?.name ?? accounts.data?.find((a) => String(a.id) === accountId)?.name;
+    if (folder) title = `${displayAlias} · ${folderLabel(folder)}`;
+    else title = mobile || !accName ? `${displayAlias} · ${t.layout.mail.inbox}` : `${accName} · ${displayAlias}`;
   } else if (q) title = aiMode ? t.mail.aiSearchTitle(q) : t.mail.searchTitle(localizeQuery(q, lang));
 
   // 正在搜索时标题是「搜索：…」，窄屏占位符不再拿它拼「搜索搜索：…」
-  const searching = Boolean(q) && !category && !labelName && !aliasFilter;
+  const searching = Boolean(q) && !category && !labelName && (Boolean(aliasParam) || !aliasFilter);
 
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(params);
@@ -131,6 +148,14 @@ export function MailPage() {
     navigate(url);
   };
 
+  const selectAlias = (nextAlias: string | null) => {
+    const next = new URLSearchParams(params);
+    next.delete('thread');
+    if (nextAlias) next.set('alias', nextAlias);
+    else next.delete('alias');
+    setParams(next);
+  };
+
   const threadList = aiMode ? (
     <AiSearchResults q={q} selected={selected} onSelect={(id) => setParam('thread', id)} onPlain={() => onSearch(q, false)} />
   ) : (
@@ -138,6 +163,7 @@ export function MailPage() {
       view={view}
       accountId={accountId}
       folderId={folderId}
+      alias={aliasParam}
       inTrash={inTrash}
       inJunk={inJunk}
       q={q}
@@ -165,6 +191,86 @@ export function MailPage() {
   const activeAccountFolders = activeAccount
     ? sortFolders((folders.data ?? []).filter((f) => f.accountId === activeAccount.id && f.syncEnabled && !isInboxFolder(f)))
     : [];
+  const activeInboxFolders = activeAccount
+    ? (folders.data ?? []).filter((f) => f.accountId === activeAccount.id && f.syncEnabled && isInboxFolder(f))
+    : [];
+  const activeAccountAddrs = activeAccount ? accountAddresses(activeAccount) : [];
+  const prevAccountAddrsRef = useRef<{ accountId: number | null; addrs: string[] }>({ accountId: null, addrs: [] });
+  useEffect(() => {
+    const curId = activeAccount?.id ?? null;
+    const curLower = activeAccountAddrs.map((a) => a.toLowerCase());
+    const prev = prevAccountAddrsRef.current;
+    if (curId !== null && prev.accountId === curId && aliasParam) {
+      const target = aliasParam.toLowerCase();
+      if (prev.addrs.includes(target) && !curLower.includes(target)) {
+        const next = new URLSearchParams(params);
+        next.delete('thread');
+        next.delete('alias');
+        setParams(next);
+      }
+    }
+    prevAccountAddrsRef.current = { accountId: curId, addrs: curLower };
+  }, [activeAccount?.id, activeAccountAddrs, aliasParam, params, setParams]);
+  const showAliasBar = Boolean(activeAccount && activeAccountAddrs.length > 1 && !aiMode && !hideTop && !(narrow && selected));
+  const aliasScopeUnreadless = Boolean(folder && ['\\Sent', '\\Drafts', '\\Junk', '\\Trash'].includes(folder.specialUse ?? ''));
+  const allScopeCount = folder
+    ? { total: folder.localCount, unread: folder.unreadCount }
+    : { total: activeInboxFolders.reduce((s, f) => s + f.localCount, 0), unread: activeAccount?.inboxUnread ?? 0 };
+  const aliasScopeCount = (addrLower: string) => {
+    if (folder) return folder.aliasCounts?.[addrLower] ?? { total: 0, unread: 0 };
+    return activeInboxFolders.reduce(
+      (acc, f) => {
+        const c = f.aliasCounts?.[addrLower];
+        return { total: acc.total + (c?.total ?? 0), unread: acc.unread + (c?.unread ?? 0) };
+      },
+      { total: 0, unread: 0 },
+    );
+  };
+  const inlineAliasAddrs = useMemo(() => {
+    if (activeAccountAddrs.length <= MAX_INLINE_ALIASES) return activeAccountAddrs;
+    const primary = activeAccountAddrs[0]!;
+    const rest = activeAccountAddrs.slice(1).sort((a, b) => {
+      const ca = aliasScopeCount(a.toLowerCase());
+      const cb = aliasScopeCount(b.toLowerCase());
+      if (cb.unread !== ca.unread) return cb.unread - ca.unread;
+      if (cb.total !== ca.total) return cb.total - ca.total;
+      return a.localeCompare(b);
+    });
+    const picked = [primary, ...rest.slice(0, MAX_INLINE_ALIASES - 1)];
+    if (aliasParam) {
+      const activeMatch = activeAccountAddrs.find((a) => a.toLowerCase() === aliasParam.toLowerCase());
+      if (activeMatch && !picked.includes(activeMatch)) {
+        picked[picked.length - 1] = activeMatch;
+      }
+    }
+    return picked;
+  }, [activeAccountAddrs, aliasParam, folder, activeInboxFolders]);
+  const hiddenAliasCount = Math.max(0, activeAccountAddrs.length - inlineAliasAddrs.length);
+  const aliasKindByEmail = useMemo(() => {
+    const map = new Map<string, AliasKind>();
+    for (const a of activeAccount?.aliases ?? []) {
+      map.set(a.email.toLowerCase(), a.kind ?? 'alias');
+    }
+    return map;
+  }, [activeAccount]);
+  const scanActiveAccountAliases = async () => {
+    if (!activeAccount || scanningAccountAliases) return;
+    setScanningAccountAliases(true);
+    try {
+      const res = await api<{ added: Array<{ email: string }> }>(`/api/admin/accounts/${activeAccount.id}/scan-aliases`, {
+        method: 'POST',
+        body: { apply: true },
+      });
+      message.success(t.accountForm.scanApplied(res.added.length));
+      await qc.invalidateQueries({ queryKey: ['accounts'] });
+      await qc.invalidateQueries({ queryKey: ['admin-accounts'] });
+      await qc.invalidateQueries({ queryKey: ['folders'] });
+    } catch (e) {
+      message.error((e as Error).message);
+    } finally {
+      setScanningAccountAliases(false);
+    }
+  };
 
   const totalUnread = (accounts.data ?? []).reduce((s, a) => s + a.inboxUnread, 0);
   const st = stats.data;
@@ -287,6 +393,159 @@ export function MailPage() {
           )}
         </Flex>
       )}
+      {/* 多别名账户正交身份切换条：独立于左侧文件夹维度 */}
+      {showAliasBar && (
+        <div className="alias-pill-bar" role="tablist" aria-label={t.accountForm.aliases}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!aliasParam}
+            className={`alias-pill${!aliasParam ? ' active' : ''}`}
+            onClick={() => selectAlias(null)}
+          >
+            <span>{t.layout.mail.all}</span>
+            {!aliasScopeUnreadless && allScopeCount.unread > 0 ? (
+              <span className="alias-pill-badge unread">{t.layout.shortCount(allScopeCount.unread)}</span>
+            ) : allScopeCount.total > 0 ? (
+              <span className="alias-pill-badge">{t.layout.shortCount(allScopeCount.total)}</span>
+            ) : null}
+          </button>
+          {inlineAliasAddrs.map((addr) => {
+            const addrLower = addr.toLowerCase();
+            const active = aliasParam?.toLowerCase() === addrLower;
+            const c = aliasScopeCount(addrLower);
+            return (
+              <button
+                key={addr}
+                type="button"
+                role="tab"
+                title={addr}
+                aria-selected={active}
+                className={`alias-pill${active ? ' active' : ''}${c.total === 0 && !active ? ' is-empty' : ''}`}
+                onClick={() => selectAlias(addrLower)}
+              >
+                <span className="alias-pill-dot" style={{ background: colorFor(addrLower) }} />
+                <span>{shortAliasLabel(addr, activeAccountAddrs)}</span>
+                {!aliasScopeUnreadless && c.unread > 0 ? (
+                  <span className="alias-pill-badge unread">{t.layout.shortCount(c.unread)}</span>
+                ) : c.total > 0 ? (
+                  <span className="alias-pill-badge">{t.layout.shortCount(c.total)}</span>
+                ) : null}
+              </button>
+            );
+          })}
+          {hiddenAliasCount > 0 && activeAccount && (
+            <Popover
+              open={moreAliasesOpen}
+              onOpenChange={(open) => {
+                setMoreAliasesOpen(open);
+                if (!open) setAliasSearch('');
+              }}
+              trigger="click"
+              placement="bottomLeft"
+              content={
+                <div className="alias-more-popover">
+                  {activeAccountAddrs.length > 10 && (
+                    <Input
+                      size="small"
+                      allowClear
+                      value={aliasSearch}
+                      onChange={(e) => setAliasSearch(e.target.value)}
+                      placeholder={t.accountForm.searchAliases}
+                      style={{ marginBottom: 4 }}
+                    />
+                  )}
+                  {(!aliasSearch.trim() || activeAccountAddrs[0]!.toLowerCase().includes(aliasSearch.trim().toLowerCase())) && (
+                  <div className="alias-more-group">
+                    <div className="alias-more-group-title">{t.accountForm.primaryEmail}</div>
+                    {(() => {
+                      const addr = activeAccountAddrs[0]!;
+                      const addrLower = addr.toLowerCase();
+                      const active = aliasParam?.toLowerCase() === addrLower;
+                      const c = aliasScopeCount(addrLower);
+                      return (
+                        <button
+                          type="button"
+                          className={`alias-more-item${active ? ' active' : ''}`}
+                          onClick={() => {
+                            selectAlias(addrLower);
+                            setMoreAliasesOpen(false);
+                          }}
+                        >
+                          <span className="alias-pill-dot" style={{ background: colorFor(addrLower) }} />
+                          <span className="alias-more-addr">{addr}</span>
+                          {!aliasScopeUnreadless && c.unread > 0 ? (
+                            <span className="alias-pill-badge unread">{t.layout.shortCount(c.unread)}</span>
+                          ) : c.total > 0 ? (
+                            <span className="alias-pill-badge">{t.layout.shortCount(c.total)}</span>
+                          ) : null}
+                        </button>
+                      );
+                    })()}
+                  </div>
+                  )}
+                  {ALIAS_GROUP_ORDER.map((kind) => {
+                    const needle = aliasSearch.trim().toLowerCase();
+                    const groupAddrs = activeAccountAddrs
+                      .slice(1)
+                      .filter((a) => (aliasKindByEmail.get(a.toLowerCase()) ?? 'alias') === kind)
+                      .filter((a) => !needle || a.toLowerCase().includes(needle));
+                    if (!groupAddrs.length) return null;
+                    return (
+                      <div key={kind} className="alias-more-group">
+                        <div className="alias-more-group-title">
+                          <Tag style={{ marginInlineEnd: 0, fontSize: 10.5, lineHeight: '16px' }}>{t.accountForm.aliasKinds[kind]}</Tag>
+                          <span>{groupAddrs.length}</span>
+                        </div>
+                        {groupAddrs.map((addr) => {
+                          const addrLower = addr.toLowerCase();
+                          const active = aliasParam?.toLowerCase() === addrLower;
+                          const c = aliasScopeCount(addrLower);
+                          return (
+                            <button
+                              key={addr}
+                              type="button"
+                              className={`alias-more-item${active ? ' active' : ''}`}
+                              onClick={() => {
+                                selectAlias(addrLower);
+                                setMoreAliasesOpen(false);
+                              }}
+                            >
+                              <span className="alias-pill-dot" style={{ background: colorFor(addrLower) }} />
+                              <span className="alias-more-addr">{addr}</span>
+                              {!aliasScopeUnreadless && c.unread > 0 ? (
+                                <span className="alias-pill-badge unread">{t.layout.shortCount(c.unread)}</span>
+                              ) : c.total > 0 ? (
+                                <span className="alias-pill-badge">{t.layout.shortCount(c.total)}</span>
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                  <div className="alias-more-footer">
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<ScanOutlined />}
+                      loading={scanningAccountAliases}
+                      onClick={() => void scanActiveAccountAliases()}
+                    >
+                      {t.accountForm.scanForAccount}
+                    </Button>
+                  </div>
+                </div>
+              }
+            >
+              <button type="button" className="alias-pill alias-pill-more">
+                <span>{t.accountForm.moreAliases(hiddenAliasCount)}</span>
+                <DownOutlined style={{ fontSize: 10 }} />
+              </button>
+            </Popover>
+          )}
+        </div>
+      )}
       {/* 窄屏列表单行快切带：在邮箱内显示该邮箱文件夹 + 未读筛选；在全局视图直接切常用视图（不重复显示标题） */}
       {narrow && !selected && !searchOpen && !q && (
         <div className="mail-quick-strip">
@@ -296,7 +555,7 @@ export function MailPage() {
                 <button
                   type="button"
                   className={`mail-quick-pill${accountId === String(activeAccount.id) && !folderId ? ' active' : ''}`}
-                  onClick={() => navigate(`/mail?account=${activeAccount.id}`)}
+                  onClick={() => navigate(`/mail?account=${activeAccount.id}${aliasParam ? `&alias=${encodeURIComponent(aliasParam)}` : ''}`)}
                 >
                   {t.layout.mail.inbox}
                 </button>
@@ -305,7 +564,7 @@ export function MailPage() {
                     key={f.id}
                     type="button"
                     className={`mail-quick-pill${folderId === String(f.id) ? ' active' : ''}`}
-                    onClick={() => navigate(`/mail?folder=${f.id}`)}
+                    onClick={() => navigate(`/mail?folder=${f.id}${aliasParam ? `&alias=${encodeURIComponent(aliasParam)}` : ''}`)}
                   >
                     {folderLabel(f)}
                   </button>
@@ -415,10 +674,10 @@ export function MailPage() {
                 <div className="mailbox-sheet-accounts">
                   {accounts.data.map((a) => {
                     const accFolders = sortFolders((folders.data ?? []).filter((f) => f.accountId === a.id && f.syncEnabled && !isInboxFolder(f)));
-                    const addrs = accountAddresses(a);
                     const accActive = accountId === String(a.id) && !folderId;
+                    const addrCount = accountAddresses(a).length;
                     return (
-                      <div key={a.id} className={`mailbox-sheet-account${accActive ? ' active' : ''}`}>
+                      <div key={a.id} className={`mailbox-sheet-account${activeAccountId === a.id ? ' active' : ''}`}>
                         <button type="button" className="mailbox-sheet-account-main" onClick={() => goSheet(`/mail?account=${a.id}`)}>
                           <SenderAvatar
                             address={a.email}
@@ -434,31 +693,21 @@ export function MailPage() {
                             </Typography.Text>
                             <Typography.Text type="secondary" ellipsis style={{ display: 'block', fontSize: 12 }}>
                               {a.email}
+                              {addrCount > 1 ? ` · ${addrCount}` : ''}
                             </Typography.Text>
                           </div>
                           {a.status === 'error' && <span className="mailbox-sheet-err" title={a.lastError ?? undefined} />}
                           {a.inboxUnread > 0 && <span className="mailbox-sheet-count">{t.layout.shortCount(a.inboxUnread)}</span>}
                         </button>
-                        {(accFolders.length > 0 || addrs.length > 1) && (
+                        {accFolders.length > 0 && (
                           <div className="mailbox-sheet-folders">
                             <button
                               type="button"
-                              className={`mailbox-sheet-folder${accActive && !aliasFilter ? ' active' : ''}`}
+                              className={`mailbox-sheet-folder${accActive ? ' active' : ''}`}
                               onClick={() => goSheet(`/mail?account=${a.id}`)}
                             >
                               {t.layout.mail.inbox}
                             </button>
-                            {addrs.length > 1 &&
-                              addrs.map((addr) => (
-                                <button
-                                  key={addr}
-                                  type="button"
-                                  className={`mailbox-sheet-folder${accActive && aliasFilter?.toLowerCase() === addr.toLowerCase() ? ' active' : ''}`}
-                                  onClick={() => goSheet(`/mail?account=${a.id}&q=${encodeURIComponent(toQuery(addr))}`)}
-                                >
-                                  {addr}
-                                </button>
-                              ))}
                             {accFolders.map((f) => (
                               <button
                                 key={f.id}

@@ -7,6 +7,7 @@ import {
   DownloadOutlined,
   EditOutlined,
   EyeInvisibleOutlined,
+  MessageOutlined,
   MoreOutlined,
   PaperClipOutlined,
   RollbackOutlined,
@@ -20,6 +21,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, App, Button, Card, Dropdown, Empty, Flex, Spin, Tag, Tooltip, Typography, theme } from 'antd';
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useNavigate } from 'react-router';
 import {
   api,
   attachmentUrl,
@@ -315,6 +317,7 @@ export function ThreadView({
 }) {
   const { token } = theme.useToken();
   const { message, modal } = App.useApp();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const compose = useCompose();
   const mobile = useIsMobile();
@@ -500,6 +503,7 @@ export function ThreadView({
               placement="bottomRight"
               menu={{
                 items: [
+                  { key: 'assistant', icon: <MessageOutlined />, label: t.layout.assistant },
                   { key: 'unread', icon: <EyeInvisibleOutlined />, label: t.reader.markUnread },
                   ...(messages.length > 1
                     ? [{ key: 'expand', label: allExpanded ? t.reader.ctx.collapseAll : t.reader.ctx.expandAll }]
@@ -515,7 +519,8 @@ export function ThreadView({
                   },
                 ],
                 onClick: ({ key }) => {
-                  if (key === 'unread') void act('unread', [last.id], t.reader.markedUnread);
+                  if (key === 'assistant') navigate(`/assistant?thread=${encodeURIComponent(threadId)}`);
+                  else if (key === 'unread') void act('unread', [last.id], t.reader.markedUnread);
                   else if (key === 'expand') setExpanded(new Set(allExpanded ? [] : messages.map((m) => m.id)));
                 },
               }}

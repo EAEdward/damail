@@ -1,4 +1,4 @@
-import { DeleteOutlined, EditOutlined, FolderOutlined, KeyOutlined, PlusOutlined, SignatureOutlined, SyncOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, FolderOutlined, KeyOutlined, PlusOutlined, ScanOutlined, SignatureOutlined, SyncOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Drawer, Empty, Flex, Popconfirm, Skeleton, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
 import { useEffect, useState } from 'react';
@@ -75,6 +75,26 @@ export function AccountsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [foldersOf, setFoldersOf] = useState<Account | null>(null);
   const [signatureOf, setSignatureOf] = useState<Account | null>(null);
+  const [scanningAll, setScanningAll] = useState(false);
+
+  const scanAllAliases = async () => {
+    if (scanningAll) return;
+    setScanningAll(true);
+    try {
+      const res = await api<{ totalAdded: number; totalDiscovered: number }>('/api/admin/accounts/scan-aliases', {
+        method: 'POST',
+        body: { apply: true },
+      });
+      message.success(t.accounts.scanAllDone(res.totalAdded, res.totalDiscovered));
+      await qc.invalidateQueries({ queryKey: ['accounts'] });
+      await qc.invalidateQueries({ queryKey: ['admin-accounts'] });
+      await qc.invalidateQueries({ queryKey: ['folders'] });
+    } catch (e) {
+      message.error((e as Error).message);
+    } finally {
+      setScanningAll(false);
+    }
+  };
 
   // 授权在新标签页完成，结果页把结果传回来（详情已在结果页显示，这里只提示一下）
   useOAuthChannel({
@@ -179,16 +199,21 @@ export function AccountsPage() {
           </Typography.Title>
           <Typography.Text type="secondary">{t.accounts.desc}</Typography.Text>
         </div>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-        >
-          {t.accounts.add}
-        </Button>
+        <Space size={8} wrap>
+          <Button icon={<ScanOutlined />} loading={scanningAll} onClick={() => void scanAllAliases()}>
+            {t.accounts.scanAllAliases}
+          </Button>
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            {t.accounts.add}
+          </Button>
+        </Space>
       </Flex>
       {mobile ? (
         <div className="mobile-card-list" style={{ flex: 1, overflow: 'auto' }}>
@@ -274,7 +299,13 @@ export function AccountsPage() {
                         <Tooltip
                           title={
                             <span style={{ whiteSpace: 'pre-line' }}>
-                              {a.aliases.map((x) => (x.name ? `${x.name} <${x.email}>` : x.email)).join('\n')}
+                              {a.aliases
+                                .map((x) => {
+                                  const base = x.name ? `${x.name} <${x.email}>` : x.email;
+                                  const tag = x.kind ? ` [${t.accountForm.aliasKinds[x.kind]}]` : '';
+                                  return `${base}${tag}`;
+                                })
+                                .join('\n')}
                             </span>
                           }
                         >
@@ -289,7 +320,8 @@ export function AccountsPage() {
                 title: t.accounts.server,
                 dataIndex: 'imapHost',
                 width: 180,
-                render: (h, a) => (a.protocol === 'graph' ? 'Microsoft Graph API' : `${h}:${a.imapPort}`),
+                render: (h, a) =>
+                  a.protocol === 'cloudmail' ? 'CloudMail Worker API' : a.protocol === 'graph' ? 'Microsoft Graph API' : `${h}:${a.imapPort}`,
                 ellipsis: true,
                 responsive: ['lg'],
               },
@@ -308,7 +340,15 @@ export function AccountsPage() {
                   const sec = a.pollIntervalSec ?? defaultPoll;
                   if (!sec) return '—';
                   return (
-                    <Tooltip title={a.protocol === 'graph' ? t.accountForm.pollTipGraph : t.accountForm.pollTip}>
+                    <Tooltip
+                      title={
+                        a.protocol === 'cloudmail'
+                          ? t.accountForm.pollTipCloudmail
+                          : a.protocol === 'graph'
+                            ? t.accountForm.pollTipGraph
+                            : t.accountForm.pollTip
+                      }
+                    >
                       <Flex vertical>
                         <span>{minutes(sec)}</span>
                         {!a.pollIntervalSec && (

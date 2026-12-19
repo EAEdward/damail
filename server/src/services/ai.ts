@@ -661,7 +661,11 @@ const JSON_SHAPE = `只输出一个 JSON 对象，不要其他文字，字段如
  "tracking_numbers": [], "action_items": []}`;
 const JSON_LABELS = `\n另外加一个字段 "labels": []（标签编号数组，没有符合的就是空数组）。`;
 const JSON_PHISHING = `\n另外加一个字段 "phishing": {"verdict": "safe|suspicious|dangerous", "score": 0, "reasons": []}。`;
-const JSON_DIGEST = `\n另外加一个字段 "digest": "..."（长邮件不失精度压缩正文，纯文本分段或 • 条目，不含 Markdown，约 2000 字以内）。`;
+const jsonDigest = () =>
+  `\n${L(
+    '另外加一个字段 "digest": "..."（长邮件不失精度压缩正文，纯文本分段或 • 条目，不含 Markdown，约 2000 字以内）。',
+    'Also add a field "digest": "..." (high-precision compressed body for long mail, plain paragraphs or • bullets, no Markdown, within ~2000 characters).',
+  )}`;
 
 const LenientInsight = InsightSchema.extend({
   summary: z.string().catch(''),
@@ -707,7 +711,7 @@ async function classifyWithOpenAI(
     ...(labels.length ? [labelsSystem(labels)] : []),
     ...(phishing ? [prompt('security.classify')] : []),
     ...(withDigest ? [digestSystem()] : []),
-    `${JSON_SHAPE}${labels.length ? JSON_LABELS : ''}${phishing ? JSON_PHISHING : ''}${withDigest ? JSON_DIGEST : ''}`,
+    `${JSON_SHAPE}${labels.length ? JSON_LABELS : ''}${phishing ? JSON_PHISHING : ''}${withDigest ? jsonDigest() : ''}`,
   ].join('\n\n');
   const raw = await openaiText(c, system, content, true, purpose);
   const data = parseInsightJson(raw);
@@ -816,13 +820,7 @@ export function needsLongEmailDigest(m: Pick<Message, 'textBody' | 'htmlBody' | 
   return escapedLen > LONG_EMAIL_DIGEST_THRESHOLD;
 }
 
-function digestSystem(budget = 2000) {
-  return [
-    `另外，因为这封邮件正文较长，请额外输出 digest 字段用于 Telegram 推送：在约 ${budget} 个字符预算内对正文做不失精度的压缩，不要过度浓缩成一两句空泛总结。`,
-    'digest 必须原样保留关键事实：验证码、精确数字、金额与币种、日期/时间/时区/截止日期、订单/发票/快递单号、账号/域名/服务名、核心操作链接（去掉明显冗长的追踪参数即可）、明确问题与待办事项。',
-    '只剔除寒暄敬语、签名档、法律免责/退订页脚、重复引用的历史回复和营销套话；使用纯净分段或 • 条目，不要用 Markdown 语法（如 **、#、代码块）；保留邮件主要语言（若中英混杂可用简洁中文整理）。',
-  ].join('\n');
-}
+const digestSystem = (budget = 2000) => prompt('classify.digest', { budget });
 
 /** 当长邮件超出 Telegram 字数上限时，调用既有 AI 做不失精度的信息压缩 */
 export async function compressEmailForTelegram(m: Message, accountEmail: string, targetChars: number): Promise<string | null> {
@@ -830,13 +828,7 @@ export async function compressEmailForTelegram(m: Message, accountEmail: string,
   if (!c.enabled) return null;
   const budget = Math.max(600, Math.min(2600, Math.floor(targetChars)));
   const prepared: Message = m.textBody?.trim() ? m : { ...m, textBody: extractCleanMessageBody(m) };
-  const system = [
-    `你正在把一封较长的邮件压缩后推送到 Telegram，字数预算约为 ${budget} 个字符。`,
-    '请充分利用这档字数空间对邮件正文做不失精度的压缩，不要过度浓缩成一两句空泛总结。',
-    '必须原样保留所有关键事实：验证码、精确数字、金额与币种、日期/时间/时区/截止日期、订单/发票/快递单号、账号/域名/服务名称、关键操作链接（去掉明显冗长的追踪参数即可）、发件人核心诉求、明确问题与待办事项。',
-    '只剔除噪音：寒暄敬语、签名档、法律免责/退订页脚、重复引用的历史回复串和空洞营销套话。',
-    '输出纯净可读的分段或条目（可用 • 列表），不要使用 Markdown 语法（如 **、# 或代码块），保留邮件主要语言（若中英混杂可用简洁中文整理）；只输出压缩后的正文内容本身，不要任何前缀解释。',
-  ].join('\n');
+  const system = prompt('telegram.compress', { budget });
   const out = await generateText(system, describeEmail(prepared, accountEmail), { purpose: 'classify', maxTokens: 2048, config: c });
   const cleaned = cleanEmailBodyText(out);
   return cleaned || null;

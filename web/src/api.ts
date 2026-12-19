@@ -14,7 +14,31 @@ export type AttachmentMeta = {
 export type LatestRelease = { tag: string; name: string; url: string; publishedAt: string | null; body: string };
 export type UpdateStatus = { enabled: boolean; repo: string; latest: LatestRelease | null; checkedAt: string | null; error: string | null };
 
-export type SendAlias = { email: string; name?: string };
+export type AliasKind = 'alias' | 'plus' | 'domain' | 'relay' | 'disposable';
+export type SendAlias = { email: string; name?: string; kind?: AliasKind; source?: 'manual' | 'auto' };
+
+export type AliasCandidate = {
+  email: string;
+  kind: AliasKind;
+  suggestedName?: string;
+  messageCount: number;
+  sentCount: number;
+  lastDate: string | null;
+  autoAdopt: boolean;
+  alreadyConfigured: boolean;
+  ignored: boolean;
+  source?: 'manual' | 'auto';
+};
+
+export type AliasScanResult = {
+  accountId: number;
+  accountName: string;
+  primaryEmail: string;
+  totalDiscovered: number;
+  recommendedCount: number;
+  candidates: AliasCandidate[];
+  countsByKind: Record<AliasKind, number>;
+};
 
 export type AccountSummary = {
   id: number;
@@ -52,8 +76,8 @@ export type Account = {
   username: string;
   /** password | oauth2 */
   authType: string;
-  /** imap：IMAP/SMTP 收发信；graph：微软 Graph API */
-  protocol: 'imap' | 'graph';
+  /** imap：IMAP/SMTP 收发信；graph：微软 Graph API；cloudmail：CloudMail Worker API */
+  protocol: 'imap' | 'graph' | 'cloudmail';
   syncSinceDays: number;
   /** 轮询间隔（秒），null 用默认 */
   pollIntervalSec: number | null;
@@ -74,6 +98,7 @@ export type Folder = {
   totalCount: number;
   unreadCount: number;
   localCount: number;
+  aliasCounts?: Record<string, { total: number; unread: number }>;
   lastSyncAt: string | null;
 };
 
@@ -92,6 +117,7 @@ export type ThreadSummary = {
   hasNeedsReply?: boolean;
   hasReplyDismissed?: boolean;
   accountIds: number[];
+  alias?: string;
   insight: InsightBrief | null;
   /** 最新一封的安全检测结果；safe 和还没检测过的不带 */
   risk?: 'suspicious' | 'dangerous';

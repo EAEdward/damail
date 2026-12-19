@@ -12,6 +12,7 @@ import { backfillListInfo } from './services/subscriptions.js';
 import { backfillSecurity } from './services/security.js';
 import { collectRawGarbage } from './services/raw-gc.js';
 import { syncBuiltins } from './services/catalog.js';
+import { syncEnvAccountAliases } from './services/account-aliases.js';
 import './services/notify.js';
 import './services/pipeline.js';
 import { startReports, stopReports } from './services/reports.js';
@@ -26,6 +27,8 @@ console.log('[db] 迁移完成');
 await loadSystemLocale();
 // 系统内置的分类和提示词：以代码为准写进数据库，之后从数据库读
 await syncBuiltins();
+// 环境变量里配置的邮箱别名（ACCOUNT_ALIASES）增量写入账户配置
+await syncEnvAccountAliases();
 // 网页上保存过的 MCP OAuth 设置优先于环境变量，必须在开始接收请求前加载
 await loadMcpOAuthSettings();
 

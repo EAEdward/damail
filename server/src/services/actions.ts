@@ -2,10 +2,13 @@ import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
 import { accounts, folders, messageInsights, messages, type Folder } from '../db/schema.js';
 import { bus } from '../lib/events.js';
+import { cloudmailApiKey, cloudmailJson, describeCloudMailError } from '../sync/cloudmail.js';
 import { graphBatch, type BatchItem } from '../sync/graph.js';
 import { withImapWriter } from '../sync/imap-writer.js';
 import { nextUid, refreshUnread } from '../sync/status.js';
 import type { Scope } from './mail.js';
+import { pruneEmptyAutoAliases, scheduleAutoAliasCheck } from './alias-discovery.js';
+import { proxyUrlById } from './proxy.js';
 import { L } from '../i18n/index.js';
 
 export type FlagPatch = { seen?: boolean; flagged?: boolean; answered?: boolean };
@@ -28,7 +31,7 @@ const FLAG_NAMES: Array<[keyof FlagPatch, string]> = [
 const CHUNK = 500;
 
 type Target = { id: number; accountId: number; folderId: number; uid: number; remoteId: string | null; path: string; protocol: string };
-type Group = { accountId: number; folderId: number; path: string; graph: boolean; rows: Target[] };
+type Group = { accountId: number; folderId: number; path: string; graph: boolean; cloudmail: boolean; rows: Target[] };
 
 async function loadGroups(scope: Scope, ids: number[]): Promise<Group[]> {
   if (!ids.length) return [];
@@ -52,7 +55,12 @@ async function loadGroups(scope: Scope, ids: number[]): Promise<Group[]> {
   const groups = new Map<number, Group>();
   for (const r of rows) {
     let g = groups.get(r.folderId);
-    if (!g) groups.set(r.folderId, (g = { accountId: r.accountId, folderId: r.folderId, path: r.path, graph: r.protocol === 'graph', rows: [] }));
+    if (!g) {
+      groups.set(
+        r.folderId,
+        (g = { accountId: r.accountId, folderId: r.folderId, path: r.path, graph: r.protocol === 'graph', cloudmail: r.protocol === 'cloudmail', rows: [] }),
+      );
+    }
     g.rows.push(r);
   }
   return [...groups.values()];
@@ -87,6 +95,10 @@ async function graphEach(g: Group, request: (remoteId: string) => BatchItem) {
   };
 }
 
+function cloudmailIds(rows: Target[]): number[] {
+  return rows.map((r) => Number(r.remoteId || r.uid)).filter((n) => Number.isFinite(n) && n > 0);
+}
+
 /** 未读数写好之后再通知前端，否则前端可能读到旧的数字 */
 function publishUpdated(groups: Group[]) {
   for (const g of groups) bus.publish({ type: 'messages.updated', accountId: g.accountId, folderId: g.folderId });
@@ -112,6 +124,32 @@ export async function setFlags(scope: Scope, ids: number[], patch: FlagPatch) {
         const res = await graphEach(g, (id) => ({ method: 'PATCH', url: `/me/messages/${id}`, body }));
         rows = res.ok;
         error ??= res.error;
+      }
+    } else if (g.cloudmail) {
+      const ids = cloudmailIds(g.rows);
+      if (ids.length) {
+        const acc = await db.query.accounts.findFirst({ where: eq(accounts.id, g.accountId) });
+        if (!acc) throw new ActionError(L('账户不存在', 'Account not found'), 404);
+        const apiKey = cloudmailApiKey(acc);
+        const proxy = await proxyUrlById(acc.proxyId);
+        try {
+          if (patch.seen !== undefined) {
+            await cloudmailJson(acc.imapHost, apiKey, '/api/mail/read', {
+              method: 'POST',
+              body: { ids, unread: !patch.seen },
+              proxy,
+            });
+          }
+          if (patch.flagged !== undefined) {
+            await cloudmailJson(acc.imapHost, apiKey, '/api/mail/star', {
+              method: 'POST',
+              body: { ids, remove: !patch.flagged },
+              proxy,
+            });
+          }
+        } catch (err) {
+          throw new ActionError(describeCloudMailError(err), 502);
+        }
       }
     } else
       await withImapWriter(g.accountId, async (client) => {
@@ -191,6 +229,38 @@ export async function moveMessages(scope: Scope, ids: number[], target: MoveTarg
       touched.add(g.folderId).add(dest.id);
       continue;
     }
+    if (g.cloudmail) {
+      const ids = cloudmailIds(g.rows);
+      const srcFolder = await db.query.folders.findFirst({ where: eq(folders.id, g.folderId) });
+      const movingToTrash = dest.specialUse === '\\Trash';
+      const restoringFromTrash = srcFolder?.specialUse === '\\Trash' && dest.specialUse === '\\Inbox';
+      if (!movingToTrash && !restoringFromTrash) {
+        throw new ActionError(
+          L('CloudMail 仅支持收件箱、已发送与已删除，不支持移动至此文件夹', 'CloudMail only supports Inbox, Sent, and Trash'),
+          400,
+        );
+      }
+      if (ids.length) {
+        const acc = await db.query.accounts.findFirst({ where: eq(accounts.id, g.accountId) });
+        if (!acc) throw new ActionError(L('账户不存在', 'Account not found'), 404);
+        try {
+          await cloudmailJson(acc.imapHost, cloudmailApiKey(acc), '/api/mail/delete', {
+            method: 'POST',
+            body: restoringFromTrash ? { ids, restore: true } : { ids },
+            proxy: await proxyUrlById(acc.proxyId),
+          });
+        } catch (err) {
+          throw new ActionError(describeCloudMailError(err), 502);
+        }
+        await db
+          .update(messages)
+          .set({ folderId: dest.id })
+          .where(inArray(messages.id, g.rows.map((r) => r.id)));
+      }
+      moved += g.rows.length;
+      touched.add(g.folderId).add(dest.id);
+      continue;
+    }
     const uidMap = new Map<number, number>();
     await withImapWriter(g.accountId, async (client) => {
       const lock = await client.getMailboxLock(g.path);
@@ -221,6 +291,16 @@ export async function moveMessages(scope: Scope, ids: number[], target: MoveTarg
     touched.add(g.folderId).add(dest.id);
   }
   if (touched.size) await refreshUnread([...touched]);
+  const affectedAccountIds = [...new Set(groups.map((g) => g.accountId))];
+  for (const accountId of affectedAccountIds) {
+    await pruneEmptyAutoAliases(accountId).catch((err) =>
+      console.warn(`[aliases] 移动邮件后清理空别名失败 (账户 ${accountId}):`, (err as Error).message),
+    );
+    const dest = destinations.get(accountId);
+    if (dest && dest.specialUse !== '\\Trash' && dest.specialUse !== '\\Junk') {
+      scheduleAutoAliasCheck(accountId);
+    }
+  }
   publishUpdated(groups);
   if (error) throw new ActionError(error, 409);
   return { moved, destination: [...new Set([...destinations.values()].map((d) => d.name))].join('、') };
@@ -249,6 +329,25 @@ export async function deleteMessages(scope: Scope, ids: number[]) {
       deleted += res.ok.length;
       continue;
     }
+    if (g.cloudmail) {
+      const ids = cloudmailIds(g.rows);
+      if (ids.length) {
+        const acc = await db.query.accounts.findFirst({ where: eq(accounts.id, g.accountId) });
+        if (!acc) throw new ActionError(L('账户不存在', 'Account not found'), 404);
+        try {
+          await cloudmailJson(acc.imapHost, cloudmailApiKey(acc), '/api/mail/delete', {
+            method: 'POST',
+            body: { ids, hard: true },
+            proxy: await proxyUrlById(acc.proxyId),
+          });
+        } catch (err) {
+          throw new ActionError(describeCloudMailError(err), 502);
+        }
+        await db.delete(messages).where(inArray(messages.id, g.rows.map((r) => r.id)));
+      }
+      deleted += g.rows.length;
+      continue;
+    }
     await withImapWriter(g.accountId, async (client) => {
       const lock = await client.getMailboxLock(g.path);
       try {
@@ -261,7 +360,14 @@ export async function deleteMessages(scope: Scope, ids: number[]) {
     await db.delete(messages).where(inArray(messages.id, rowIds));
     deleted += g.rows.length;
   }
-  if (groups.length) await refreshUnread(groups.map((g) => g.folderId));
+  if (groups.length) {
+    await refreshUnread(groups.map((g) => g.folderId));
+    for (const accountId of new Set(groups.map((g) => g.accountId))) {
+      await pruneEmptyAutoAliases(accountId).catch((err) =>
+        console.warn(`[aliases] 删除邮件后清理空别名失败 (账户 ${accountId}):`, (err as Error).message),
+      );
+    }
+  }
   publishUpdated(groups);
   if (error) throw new ActionError(error, 409);
   return { deleted };

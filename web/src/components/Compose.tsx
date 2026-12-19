@@ -57,7 +57,7 @@ import { htmlToText, prettyHtml } from '../lib/htmlText';
 import { isImageFile } from '../lib/inlineImage';
 import { RichEditor, textToHtml } from './RichEditor';
 
-type OpenOptions = { draftId: number } | { mode: ComposeMode; sourceMessageId?: number; accountId?: number };
+type OpenOptions = { draftId: number } | { mode: ComposeMode; sourceMessageId?: number; accountId?: number; fromAddress?: string };
 
 const ComposeContext = createContext<(opts: OpenOptions) => void>(() => {});
 

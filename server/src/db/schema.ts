@@ -4,8 +4,10 @@ import type { I18n } from '../i18n/context.js';
 import type { AiPhishing, AuthResult, RuleSignal, SecurityLink, SecurityVerdict } from '../lib/phishing.js';
 
 export type Address = { name?: string; address?: string };
+/** 邮箱别名类型：常规别名 / +子地址 / 自定义域名 / 隐私中继 / 一次性随机地址 */
+export type AliasKind = 'alias' | 'plus' | 'domain' | 'relay' | 'disposable';
 /** 账户下已授权的发件别名（如 Gmail「用此地址发送邮件」、Outlook / iCloud 别名） */
-export type SendAlias = { email: string; name?: string };
+export type SendAlias = { email: string; name?: string; kind?: AliasKind; source?: 'manual' | 'auto' };
 export type AttachmentMeta = {
   index: number;
   filename: string | null;
@@ -28,6 +30,8 @@ export type ListInfo = {
   bodyScan?: number;
   /** 从投递头提取的真实目标收件别名（Delivered-To / X-Original-To / Envelope-To 等） */
   deliveredTo?: string[];
+  /** 按第几版规则扫描过投递别名头 */
+  deliveryScan?: number;
 };
 
 export const users = pgTable('users', {

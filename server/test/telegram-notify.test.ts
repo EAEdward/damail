@@ -11,6 +11,7 @@ const { buildTelegramPayload, parseTelegramChatIds } = await import('../src/serv
 const { guardInsight } = await import('../src/services/security.js');
 const { renderTgEmailPage, sanitizeEmailHtml, tgPreviewUrl } = await import('../src/services/telegram-preview.js');
 const { createApp } = await import('../src/app.js');
+const { prompt } = await import('../src/services/catalog.js');
 type MessageDetail = import('../src/services/mail.js').MessageDetail;
 
 after(() => {
@@ -331,5 +332,19 @@ describe('Telegram Mini App HTML sanitization & rendering', () => {
     assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
     assert.equal(res.headers.get('x-frame-options'), null);
     assert.match(res.headers.get('content-security-policy') ?? '', /frame-ancestors https:\/\/web\.telegram\.org/);
+  });
+
+  test('built-in classify.digest and telegram.compress prompts render budget cleanly in zh-CN and en', () => {
+    for (const [key, budget] of [
+      ['classify.digest', 2000],
+      ['telegram.compress', 2200],
+    ] as const) {
+      const zh = prompt(key, { budget }, 'zh-CN');
+      const en = prompt(key, { budget }, 'en');
+      assert.ok(zh.includes(String(budget)), `${key} zh-CN includes budget`);
+      assert.ok(en.includes(String(budget)), `${key} en includes budget`);
+      assert.ok(!zh.includes('{{') && !en.includes('{{'), `${key} has no unresolved template placeholders`);
+      assert.ok(!/[\u4e00-\u9fff]/.test(en), `${key} en contains no Chinese characters`);
+    }
   });
 });

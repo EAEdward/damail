@@ -15,6 +15,8 @@ function header(block: string, name: string) {
   return m?.[1]?.trim() ?? null;
 }
 
+export const DELIVERY_SCAN_VERSION = 1;
+
 const DELIVERY_HEADERS = [
   'Delivered-To',
   'X-Original-To',
@@ -24,6 +26,9 @@ const DELIVERY_HEADERS = [
   'X-Rcpt-To',
   'X-QQ-Rcpt',
   'Original-Recipient',
+  'X-Forwarded-To',
+  'X-Forwarded-For',
+  'Resent-To',
 ] as const;
 
 const EMAIL_ADDR_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
@@ -64,7 +69,7 @@ export function parseDeliveryRecipients(source: Buffer): string[] {
  */
 export function parseListHeaders(source: Buffer): ListInfo {
   const block = headerBlock(source);
-  const info: ListInfo = {};
+  const info: ListInfo = { deliveryScan: DELIVERY_SCAN_VERSION };
 
   const deliveredTo = parseDeliveryRecipients(source);
   if (deliveredTo.length) info.deliveredTo = deliveredTo;

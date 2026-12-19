@@ -7,7 +7,8 @@ import { db } from '../db/index.js';
 import { messages, unsubscriptions, type ListInfo, type Message } from '../db/schema.js';
 import { audit } from '../lib/audit.js';
 import { BODY_SCAN_VERSION, needsBodyScan, withBodyUnsubscribe, type BodyFields } from '../lib/body-unsubscribe.js';
-import { parseListHeaders } from '../lib/list-headers.js';
+import { parseDeliveryRecipients, parseListHeaders, DELIVERY_SCAN_VERSION } from '../lib/list-headers.js';
+import { autoScanAllAccounts } from './alias-discovery.js';
 import { stripNul } from '../lib/strip-nul.js';
 import { OutboundError, safeRequest } from '../lib/safe-fetch.js';
 import { ActionError } from './actions.js';
@@ -90,12 +91,75 @@ export async function backfillListInfo() {
       await new Promise((r) => setTimeout(r, 200));
     }
     if (total) console.log(`[subscriptions] 已为 ${total} 封旧邮件补上退订信息`);
+    await backfillDeliveredTo();
+    try {
+      const scanned = await autoScanAllAccounts({ apply: true });
+      if (scanned.totalAdded) {
+        console.log(`[aliases] 启动自动扫描完成：发现 ${scanned.totalDiscovered} 个候选，新增 ${scanned.totalAdded} 个别名`);
+      }
+    } catch (err) {
+      console.warn('[aliases] 启动自动扫描别名失败', err);
+    }
     await backfillBodyUnsubscribe();
   } catch (err) {
     console.warn('[subscriptions] 补算退订信息失败', err);
   } finally {
     backfilling = false;
   }
+}
+
+/** 从原始邮件头为历史邮件补齐投递别名（Delivered-To / X-Original-To / X-Forwarded-To / Received for 等） */
+async function backfillDeliveredTo() {
+  let total = 0;
+  for (;;) {
+    const batch = await db
+      .select({
+        id: messages.id,
+        rawPath: messages.rawPath,
+        listInfo: messages.listInfo,
+        searchText: messages.searchText,
+      })
+      .from(messages)
+      .where(
+        sql`${messages.rawPath} IS NOT NULL AND coalesce((${messages.listInfo}->>'deliveryScan')::int, 0) < ${DELIVERY_SCAN_VERSION}`,
+      )
+      .orderBy(sql`${messages.date} DESC`)
+      .limit(200);
+    if (!batch.length) break;
+    for (const m of batch) {
+      let deliveredTo: string[] = [];
+      if (m.rawPath) {
+        try {
+          deliveredTo = stripNul(parseDeliveryRecipients(await readHead(m.rawPath)));
+        } catch {
+          deliveredTo = [];
+        }
+      }
+      const nextInfo: ListInfo = { ...(m.listInfo ?? {}), deliveryScan: DELIVERY_SCAN_VERSION };
+      if (deliveredTo.length) nextInfo.deliveredTo = deliveredTo;
+      else delete nextInfo.deliveredTo;
+
+      let nextSearch = m.searchText;
+      if (deliveredTo.length) {
+        const lowerSearch = (m.searchText ?? '').toLowerCase();
+        const missing = deliveredTo.filter((addr) => !lowerSearch.includes(addr));
+        if (missing.length) {
+          nextSearch = [m.searchText, ...missing].filter(Boolean).join('\n').slice(0, 30000);
+        }
+      }
+
+      await db
+        .update(messages)
+        .set({
+          listInfo: nextInfo,
+          ...(nextSearch !== m.searchText ? { searchText: nextSearch } : {}),
+        })
+        .where(eq(messages.id, m.id));
+    }
+    total += batch.length;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  if (total) console.log(`[subscriptions] 已为 ${total} 封历史邮件补齐投递别名头`);
 }
 
 /** 邮件头里没有退订方式的旧邮件，按当前规则从正文里找退订链接，最近的先找 */

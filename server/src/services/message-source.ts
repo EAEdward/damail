@@ -50,6 +50,9 @@ async function fetchSource(message: Message): Promise<Buffer> {
     const res = await graphFetch(account, `/me/messages/${encodeURIComponent(message.remoteId)}/$value`, { timeoutMs: 300_000 });
     return Buffer.from(await res.arrayBuffer());
   }
+  if (account.protocol === 'cloudmail') {
+    throw new ActionError(L('CloudMail 邮件已完整入库，无需补取原始邮件', 'CloudMail messages are already stored in full'), 409);
+  }
   const client = createImapClient({
     host: account.imapHost,
     port: account.imapPort,

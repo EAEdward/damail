@@ -3,6 +3,7 @@ import { config } from '../config.js';
 import { db } from '../db/index.js';
 import { accounts } from '../db/schema.js';
 import { AccountWorker } from './account-worker.js';
+import { CloudMailWorker } from './cloudmail-worker.js';
 import { GraphWorker } from './graph-worker.js';
 
 type Worker = { start(): void; stop(): Promise<void>; requestSync(kind: 'inbox' | 'all'): void };
@@ -18,7 +19,12 @@ class LazyWorker implements Worker {
   start() {
     void db.query.accounts.findFirst({ where: eq(accounts.id, this.accountId), columns: { protocol: true } }).then((a) => {
       if (this.stopped || !a) return;
-      this.inner = a.protocol === 'graph' ? new GraphWorker(this.accountId) : new AccountWorker(this.accountId);
+      this.inner =
+        a.protocol === 'graph'
+          ? new GraphWorker(this.accountId)
+          : a.protocol === 'cloudmail'
+            ? new CloudMailWorker(this.accountId)
+            : new AccountWorker(this.accountId);
       this.inner.start();
       for (const kind of this.queued) this.inner.requestSync(kind);
       this.queued = [];
