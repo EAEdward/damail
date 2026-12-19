@@ -19,6 +19,7 @@ import { audit } from '../lib/audit.js';
 import { bus } from '../lib/events.js';
 import { moveMessages, setFlags } from './actions.js';
 import { classifyMessage, getAiConfig, categoryLabel } from './ai.js';
+import { AiBudgetExceeded } from './ai-budget.js';
 import { isIgnoredSender, isIgnoredSql } from './contacts.js';
 import { createDraft, ownAddresses, submitDraft, updateDraft } from './drafts.js';
 import { DeferredError, enqueue, registerJob, RetryableError } from './jobs.js';
@@ -343,8 +344,9 @@ async function processMessage(m: Message, payload: Record<string, unknown>, last
       } catch (err) {
         console.warn(`[security] 邮件 ${m.id} 获取 AI 安全事实失败`, (err as Error).message);
       }
+      const budgetConfirmed = payload.analyzeOnly === true && payload.budgetConfirmed === true;
       const includeDigest = !payload.analyzeOnly && (await hasEnabledTelegramChannel());
-      const out = await classifyMessage(m, ai, await promptLabels(), { securityFacts: facts, includeDigest });
+      const out = await classifyMessage(m, { ...ai, budgetConfirmed }, await promptLabels(), { securityFacts: facts, includeDigest });
       insight = await saveInsight(m.id, out.insight);
       await applyAiLabels(m.id, out.labelIds);
       result.category = insight.category;
@@ -369,7 +371,8 @@ async function processMessage(m: Message, payload: Record<string, unknown>, last
       // 可重试的错误先重试；最后一次仍失败就跳过 AI，规则和通知照常执行。
       // AI 排队已满这类「暂时没空」的错误总是交给任务队列推迟，不算失败
       if (err instanceof DeferredError || (err instanceof RetryableError && !lastAttempt)) throw err;
-      result.aiError = (err as Error).message;
+      if (err instanceof AiBudgetExceeded) result.ai = 'budget_paused';
+      else result.aiError = (err as Error).message;
     }
   }
   let security: ResolvedSecurity = { ...SAFE_REPORT, source: 'rules' };
@@ -442,16 +445,19 @@ async function inJunk(folderId: number) {
   return f?.specialUse === '\\Junk';
 }
 
-/** 同步到新邮件时调用：只处理收件箱和垃圾邮件里的、近期的邮件（首次回溯和移回收件箱的旧邮件不触发） */
+/** 桌面通知和自动化使用相同的时间窗口，移回收件箱的旧邮件不触发。 */
+export const isRecentMessage = (date: Date) => Date.now() - date.getTime() <= 3 * 86400_000;
+
+/** 同步到新邮件时调用，只处理收件箱和垃圾邮件里的近期邮件。 */
 export async function onNewMessage(messageId: number, date: Date) {
-  if (Date.now() - date.getTime() > 3 * 86400_000) return;
+  if (!isRecentMessage(date)) return;
   await enqueue('process_message', { messageId });
 }
 
 /** 对最近的收件箱邮件补做 AI 分析（不执行规则、不推送） */
 const IN_INBOX = sql`(${folders.specialUse} = '\\Inbox' OR upper(${folders.path}) = 'INBOX')`;
 
-export async function backfillInsights(limit: number, accountIds?: number[]) {
+export async function backfillInsights(limit: number, accountIds?: number[], budgetConfirmed = false) {
   const rows = await db
     .select({ id: messages.id })
     .from(messages)
@@ -467,7 +473,7 @@ export async function backfillInsights(limit: number, accountIds?: number[]) {
     )
     .orderBy(desc(messages.date))
     .limit(Math.min(limit, 1000));
-  for (const r of rows) await enqueue('process_message', { messageId: r.id, analyzeOnly: true });
+  for (const r of rows) await enqueue('process_message', { messageId: r.id, analyzeOnly: true, budgetConfirmed });
   return { queued: rows.length };
 }
 

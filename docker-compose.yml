@@ -18,6 +18,7 @@ services:
   app:
     # GitHub Actions 发布的镜像：安装和升级都是 docker compose pull && docker compose up -d；
     # 固定版本在 .env 里写 DAMAIL_VERSION=v0.2.0。
+    # 普通克隆自动读取 Git 标签。使用 git worktree 时，每次构建前先执行 node web/scripts/release-info.mjs > web/release.json
     # 用源码自己构建：docker build -t ghcr.io/gopkg-dev/damail:dev . 然后在 .env 里写 DAMAIL_VERSION=dev
     image: ghcr.io/gopkg-dev/damail:${DAMAIL_VERSION:-latest}
     restart: unless-stopped

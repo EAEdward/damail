@@ -1,12 +1,12 @@
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
-import { actorOf, requireAuth, requireScope, type AppEnv } from '../auth/index.js';
+import { actorOf, readSession, requireAuth, requireScope, type AppEnv } from '../auth/index.js';
 import { config } from '../config.js';
 import { audit, skipRequestAudit } from '../lib/audit.js';
 import { ActionError, deleteMessages, moveMessages, setFlags, setReplyDismissed, threadMessageIds } from '../services/actions.js';
 import { clearFollowUp, setFollowUp } from '../services/followups.js';
-import { labelNames, listLabels, setMessageLabels, setThreadLabels } from '../services/labels.js';
+import { labelNames, listLabels, setBatchLabels, setMessageLabels } from '../services/labels.js';
 import { listCategories } from '../services/catalog.js';
 import { listSubscriptions, querySubscriptions, unsubscribe } from '../services/subscriptions.js';
 import { semanticSearch } from '../services/semantic.js';
@@ -43,6 +43,7 @@ import {
 } from '../services/mail.js';
 import { L, pickLocale } from '../i18n/index.js';
 import { addIgnored, isIgnoredSender, listIgnored, removeIgnored } from '../services/contacts.js';
+import { AiBudgetExceeded, checkAiBudget } from '../services/ai-budget.js';
 import { getAiConfig } from '../services/ai.js';
 import { enqueue } from '../services/jobs.js';
 
@@ -64,6 +65,11 @@ const batchAction = z.object({
   ]),
   folderId: z.number().int().optional(),
 });
+
+const labelChange = {
+  add: z.array(z.number().int()).max(50).optional(),
+  remove: z.array(z.number().int()).max(50).optional(),
+};
 
 const threadBatch = z.object({
   threadIds: z.array(z.string().min(1)).min(1).max(500),
@@ -134,7 +140,10 @@ const INLINE_SAFE = /^(image\/(png|jpe?g|gif|webp|bmp)|application\/pdf|text\/pl
 export const v1Routes = new Hono<AppEnv>()
   .use(requireAuth('read'))
   .route('/ignored-senders', ignoreListRoutes)
-  .get('/accounts', async (c) => c.json(await listAccountsWithStats(c.var.auth.scope)))
+  .get('/accounts', async (c) => {
+    const { scope, kind, userId } = c.var.auth;
+    return c.json(await listAccountsWithStats(scope, kind === 'session' ? userId : undefined));
+  })
   .get('/folders', async (c) => c.json(await listFolders(c.var.auth.scope, num(c.req.query('account')))))
   .get('/stats', async (c) => c.json(await getStats(c.var.auth.scope)))
   .get('/threads', async (c) => {
@@ -142,6 +151,7 @@ export const v1Routes = new Hono<AppEnv>()
     return c.json(
       await listThreads({
         scope: c.var.auth.scope,
+        group: c.req.query('group') === 'message' ? 'message' : 'thread',
         view: view && THREAD_VIEWS.has(view) ? view : undefined,
         accountId: num(c.req.query('account')),
         folderId: num(c.req.query('folder')),
@@ -177,9 +187,9 @@ export const v1Routes = new Hono<AppEnv>()
     // 搜索是只读操作，网页上的搜索和普通 GET 一样不记录
     if (c.var.auth.kind === 'session') skipRequestAudit();
     try {
-      return c.json(await semanticSearch(c.var.auth.scope, q, { limit }));
+      return c.json(await semanticSearch(c.var.auth.scope, q, { limit, budgetConfirmed: c.req.header('X-DaMail-AI-Budget') === 'confirm' }));
     } catch (err) {
-      if (err instanceof ActionError) throw err;
+      if (err instanceof ActionError || err instanceof AiBudgetExceeded) throw err;
       throw new ActionError(L(`AI 搜索失败：${(err as Error).message}`, `AI search failed: ${(err as Error).message}`));
     }
   })
@@ -192,7 +202,9 @@ export const v1Routes = new Hono<AppEnv>()
   // 一键翻译：译文按目标语言保存，再次请求直接返回；force 重新翻译
   .post('/messages/:id/translate', async (c) => {
     const { force } = z.object({ force: z.boolean().optional() }).parse(await c.req.json().catch(() => ({})));
-    const res = await translateMessage(c.var.auth.scope, Number(c.req.param('id')), { force });
+    const res = await translateMessage(c.var.auth.scope, Number(c.req.param('id')), {
+      force, budgetConfirmed: c.req.header('X-DaMail-AI-Budget') === 'confirm',
+    });
     return res ? c.json(res) : c.json({ error: 'not found' }, 404);
   })
   // 重新做一次 AI 分析（分类、摘要、抽取，检测方式选了 AI 时含钓鱼判断）：排进任务队列，完成后事件流通知前端刷新
@@ -203,7 +215,9 @@ export const v1Routes = new Hono<AppEnv>()
     if (await isIgnoredSender(msg.from.address)) {
       throw new ActionError(L('发件人在忽略名单里，不会送给 AI 分析', 'The sender is on the ignore list and is never sent to AI'));
     }
-    await enqueue('process_message', { messageId: msg.id, analyzeOnly: true, reanalyze: true });
+    const budgetConfirmed = c.req.header('X-DaMail-AI-Budget') === 'confirm';
+    await checkAiBudget(budgetConfirmed);
+    await enqueue('process_message', { messageId: msg.id, analyzeOnly: true, reanalyze: true, budgetConfirmed });
     return c.json({ queued: true }, 202);
   })
   .get('/messages/:id/raw', async (c) => {
@@ -298,7 +312,7 @@ export const v1Routes = new Hono<AppEnv>()
     c.json(listCategories().map((cat) => ({ key: cat.key, ...pickLocale(cat.i18n), i18n: cat.i18n, color: cat.color, builtin: cat.builtin }))),
   )
   .put('/messages/:id/labels', requireScope('organize'), async (c) => {
-    const input = z.object({ add: z.array(z.number().int()).max(50).optional(), remove: z.array(z.number().int()).max(50).optional() }).parse(await body(c));
+    const input = z.object(labelChange).parse(await body(c));
     const id = Number(c.req.param('id'));
     const labels = await setMessageLabels(c.var.auth.scope, id, input);
     audit(actorOf(c.var.auth), 'message.labels', { target: `message:${id}`, detail: input });
@@ -353,16 +367,18 @@ export const v1Routes = new Hono<AppEnv>()
     return c.json(await setFlags(scope, ids, { seen: true }));
   })
 
-  // 按会话加、去掉标签
+  // 按会话或单封邮件批量加、去掉标签。用明确的目标类型，避免误改同会话的其他邮件。
   .post('/threads/labels', requireScope('organize'), async (c) => {
     const input = z
-      .object({
-        threadIds: z.array(z.string().min(1)).min(1).max(500),
-        add: z.array(z.number().int()).max(50).optional(),
-        remove: z.array(z.number().int()).max(50).optional(),
-      })
+      .object({ threadIds: z.array(z.string().min(1)).min(1).max(500), ...labelChange })
       .parse(await body(c));
-    const res = await setThreadLabels(c.var.auth.scope, input.threadIds, input);
+    const res = await setBatchLabels(c.var.auth.scope, input);
+    audit(actorOf(c.var.auth), 'message.labels', { detail: input });
+    return c.json(res);
+  })
+  .post('/messages/labels', requireScope('organize'), async (c) => {
+    const input = z.object({ ids: z.array(z.number().int().positive()).min(1).max(500), ...labelChange }).parse(await body(c));
+    const res = await setBatchLabels(c.var.auth.scope, input);
     audit(actorOf(c.var.auth), 'message.labels', { detail: input });
     return c.json(res);
   })
@@ -413,26 +429,51 @@ export const v1Routes = new Hono<AppEnv>()
 
   .get('/events', (c) => {
     const scope = c.var.auth.scope;
+    // 将浏览器连接绑定到页面载入时的用户，防止重连时 Cookie 已切换。
+    const expected = c.req.query('userId');
+    if (expected !== undefined && expected !== String(c.var.auth.userId)) return c.body(null, 409);
+    const previews = c.var.auth.kind === 'session' && c.req.query('inbox') === '1';
     return streamSSE(c, async (stream) => {
       const queue: HubEvent[] = [];
       let wake: (() => void) | null = null;
       const unsubscribe = bus.subscribe((ev) => {
-        if (scope.accountIds && !scope.accountIds.includes(ev.accountId)) return;
-        queue.push(ev);
+        if (ev.type === 'ai.budget') {
+          if (c.var.auth.kind !== 'session') return;
+        } else if (scope.accountIds && !scope.accountIds.includes(ev.accountId)) return;
+        queue.push(!previews && ev.type === 'messages.new' ? { ...ev, inbox: undefined } : ev);
         wake?.();
       });
-      stream.onAbort(unsubscribe);
+      stream.onAbort(() => {
+        unsubscribe();
+        wake?.();
+      });
       await stream.writeSSE({ event: 'ready', data: '{}' });
       while (!stream.aborted) {
         if (!queue.length) {
-          await Promise.race([new Promise<void>((r) => (wake = r)), stream.sleep(25_000)]);
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 25_000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
           wake = null;
+          if (stream.aborted) break;
         }
         if (!queue.length) {
+          // 即使没有邮件摘要，也在心跳时断开已退出或过期的网页会话。
+          if (c.var.auth.kind === 'session' && (await readSession(c)) !== c.var.auth.userId) break;
           await stream.writeSSE({ event: 'ping', data: '{}' });
           continue;
         }
-        for (const ev of queue.splice(0)) await stream.writeSSE({ event: ev.type, data: JSON.stringify(ev) });
+        for (const ev of queue.splice(0)) {
+          // 长连接可能跨过退出登录或会话过期。仅向主动订阅且仍有效的网页会话发送邮件摘要。
+          if (ev.type === 'messages.new' && ev.inbox && !(await readSession(c))) {
+            unsubscribe();
+            return;
+          }
+          await stream.writeSSE({ event: ev.type, data: JSON.stringify(ev) });
+        }
       }
       unsubscribe();
     });

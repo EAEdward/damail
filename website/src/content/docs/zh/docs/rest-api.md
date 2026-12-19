@@ -7,13 +7,19 @@ description: REST API、收信规则格式和 Webhook
 
 邮件详情、附件和原始 `.eml` 接口会按需补齐被后台截断的邮件，再返回完整内容；首次读取大邮件可能较慢，后续读取使用本地缓存。失败时返回错误，客户端可以重试。
 
+## AI 预算
+
+AI 预算用尽后，需要调用模型的语义搜索、翻译和重新分析请求会返回 HTTP `409`，响应头为 `X-DaMail-AI-Budget: exhausted`，错误码为 `ai_budget_exceeded`。仅在用户确认本次操作可能产生额外费用后，带上 `X-DaMail-AI-Budget: confirm` 重发该请求。读取缓存译文无需确认。
+
 ## 邮件
+
+列表的 `view` 可选 `inbox`、`important`、`unread`、`starred`、`sent`、`junk`、`risky` 和 `all`。会话接口另支持 `waiting`（等回复）。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/v1/accounts` | 邮箱列表、状态、未读数 |
 | GET | `/api/v1/folders?account=` | 文件夹 |
-| GET | `/api/v1/threads?view=&account=&folder=&q=&cursor=` | 会话列表，`view` 为 `inbox` `important` `unread` `starred` `sent` `junk` `all` |
+| GET | `/api/v1/threads?view=&account=&folder=&q=&cursor=&group=` | 默认按会话展示。`group=message` 时逐封分页，以 `latestMessageId` 作为行标识。「等回复」按会话展示。 |
 | GET | `/api/v1/threads/:threadId` | 会话详情 |
 | GET | `/api/v1/messages?q=&account=&cursor=&limit=` | 扁平邮件搜索 |
 | GET | `/api/v1/messages/:id?format=text` | 邮件详情 |
@@ -23,6 +29,7 @@ description: REST API、收信规则格式和 Webhook
 | POST | `/api/v1/threads/batch` | `{threadIds, action}`，`read` `unread` `star` `unstar` `archive` `trash`（organize） |
 | POST | `/api/v1/threads/mark-read` | `{view?, account?, folder?, q?}` 把筛选结果全部标为已读（organize） |
 | POST | `/api/v1/messages/batch` | `{ids, action, folderId?}`，另支持 `junk` `inbox` `move`（organize） |
+| POST | `/api/v1/messages/labels` | `{ids, add?, remove?}` 给选定的邮件批量添加或移除标签（organize） |
 | GET | `/api/v1/stats` | 概况 |
 | GET | `/api/v1/analytics?days=7\|30\|90\|365` | 分析看板数据 |
 | GET | `/api/v1/reports?kind=daily\|weekly` | 日报 / 周报列表 |

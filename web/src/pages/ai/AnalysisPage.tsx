@@ -4,6 +4,7 @@ import { Alert, App, Button, Card, Flex, Form, InputNumber, Progress, Space, Spi
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, type IgnoredSender } from '../../api';
+import { AnalysisBudgetWarning } from './AiBudgetPanel';
 import { AccountScope, accountScopeRule } from '../../components/AccountScope';
 import { SettingRow } from '../../components/SettingsPage';
 import { intlLocale, t } from '../../i18n';
@@ -120,6 +121,7 @@ export function AnalysisPage() {
             </Button>
           </Flex>
 
+          {aiReady && <AnalysisBudgetWarning />}
           {!aiReady && (
             <Alert
               type="warning"
@@ -211,7 +213,7 @@ export function AnalysisPage() {
 
               <SettingRow title={t.analysis.model} desc={t.analysis.modelDesc}>
                 <Space size={8} wrap>
-                  <Tag style={{ marginInlineEnd: 0 }}>{d.ai.model}</Tag>
+                  {d.ai.model && <Tag style={{ marginInlineEnd: 0 }}>{d.ai.model}</Tag>}
                   {d.ai.channelName && <Typography.Text type="secondary">{d.ai.channelName}</Typography.Text>}
                   <Link to="/ai/models">{t.analysis.change}</Link>
                 </Space>

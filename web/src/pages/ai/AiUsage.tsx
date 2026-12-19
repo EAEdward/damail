@@ -8,6 +8,7 @@ import { api, type AiChannel, type AiPurpose, type AiSettings, type AiRequestRow
 import { BarList, ColumnChart, StatTile, useChartColors } from '../../components/charts';
 import { TableFill } from '../../components/TableFill';
 import { DEFAULT_PAGE_SIZE, Paging } from '../../components/Paging';
+import { AiBudgetPanel } from './AiBudgetPanel';
 import { intlLocale, t } from '../../i18n';
 
 /** 用途的名字，按当前界面语言取 */
@@ -59,6 +60,7 @@ export function AiRequestsPage() {
 export function AiStatsPage() {
   return (
     <PageFrame title={t.aiUsage.statsTitle} desc={t.aiUsage.statsDesc} scroll>
+      <AiBudgetPanel />
       <AiStats />
     </PageFrame>
   );
@@ -223,6 +225,7 @@ function AiStats() {
     try {
       const res = await api<{ updated: number }>('/api/admin/ai/requests/recost', { method: 'POST', body: {} });
       message.success(res.updated ? t.aiUsage.recosted(res.updated) : t.aiUsage.nothingToRecost);
+      await qc.invalidateQueries({ queryKey: ['ai-budget'] });
       await qc.invalidateQueries({ queryKey: ['ai-stats'] });
       await qc.invalidateQueries({ queryKey: ['ai-requests'] });
     } catch (e) {
@@ -253,6 +256,9 @@ function AiStats() {
         <Skeleton active paragraph={{ rows: 10 }} />
       ) : (
         <div style={{ opacity: q.isFetching ? 0.6 : 1, transition: 'opacity .2s' }}>
+          {a.totals.missingUsage > 0 && (
+            <Alert type="info" showIcon style={{ marginBottom: 16 }} title={t.aiUsage.missingUsage(a.totals.missingUsage)} />
+          )}
           {a.totals.unpriced > 0 && (
             <Alert
               type="info"
@@ -361,7 +367,7 @@ function AiStats() {
                     dataIndex: 'cost',
                     width: 100,
                     align: 'right',
-                    render: (v: number, r) => (r.unpriced === r.requests ? '-' : formatCost(v)),
+                    render: (v: number, r) => (r.unpriced + r.missingUsage === r.requests ? '-' : formatCost(v)),
                   },
                   { title: t.aiUsage.avgDuration, dataIndex: 'avgMs', width: 90, align: 'right', render: seconds },
                 ]}

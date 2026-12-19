@@ -9,6 +9,7 @@ import { useCompose } from '../components/Compose';
 import { SenderAvatar } from '../components/SenderAvatar';
 import { useAccounts, usePendingDrafts, useStats } from '../hooks/data';
 import { greeting, shortDate } from '../lib/format';
+import { defaultSenderId } from '../lib/accountOrder';
 import { NEEDS_REPLY_Q } from '../lib/search';
 import { Summary } from './ReportsPage';
 import { EmptyBlock } from '../components/EmptyBlock';
@@ -122,7 +123,7 @@ export function OverviewPage({ username }: { username: string }) {
           type="primary"
           icon={<EditOutlined />}
           disabled={!accounts.data?.length}
-          onClick={() => compose({ mode: 'new', accountId: accounts.data?.[0]?.id })}
+          onClick={() => compose({ mode: 'new', accountId: defaultSenderId(accounts.data) })}
         >
           {t.layout.compose}
         </Button>

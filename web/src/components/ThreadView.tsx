@@ -37,6 +37,7 @@ import {
 import { t } from '../i18n';
 import { folderLabel, formatAddress, formatSize, fromNow, fullDate, shortDate } from '../lib/format';
 import { FileIcon } from '../lib/fileIcon';
+import { cacheResolvedThread, readerKey } from '../lib/readerCache';
 import { useFolders } from '../hooks/data';
 import { AddressPopover, PlaceLink } from './AddressPopover';
 import { SenderAvatar } from './SenderAvatar';
@@ -268,7 +269,7 @@ function MessageCard({
 }
 
 /** 会话里尚未发出的草稿 / 待审批邮件 */
-function ThreadDrafts({ threadId }: { threadId: string }) {
+function ThreadDrafts({ threadId, messageId }: { threadId: string; messageId?: number }) {
   const compose = useCompose();
   const drafts = useQuery({
     queryKey: ['drafts', 'thread', threadId],
@@ -277,7 +278,7 @@ function ThreadDrafts({ threadId }: { threadId: string }) {
   if (!drafts.data?.length) return null;
   return (
     <>
-      {drafts.data.map((d) => (
+      {drafts.data.filter((d) => !messageId || d.sourceMessageId === messageId).map((d) => (
         <Card key={d.id} size="small" style={{ marginBottom: 12, borderStyle: 'dashed' }}>
           <Flex align="center" gap={8}>
             <Tag color={DRAFT_STATUS_COLOR[d.status]}>{t.reader.draftStatus[d.status] ?? d.status}</Tag>
@@ -303,12 +304,16 @@ const COPY_ACTIONS = new Set<BatchAction>(['read', 'unread', 'star', 'unstar', '
 
 export function ThreadView({
   threadId,
+  messageId,
+  onResolveThread,
   inTrash,
   merged,
   onBack,
   onDone,
 }: {
   threadId: string;
+  messageId?: number;
+  onResolveThread: (id: string) => void;
   inTrash?: boolean;
   // 全部邮箱视图：列表里同一封邮件的几个邮箱副本合成了一条
   merged?: boolean;
@@ -322,8 +327,13 @@ export function ThreadView({
   const compose = useCompose();
   const mobile = useIsMobile();
   const query = useQuery({
-    queryKey: ['thread', threadId],
-    queryFn: () => api<Thread>(`/api/v1/threads/${encodeURIComponent(threadId)}`),
+    queryKey: readerKey(threadId, messageId),
+    queryFn: async (): Promise<Thread> => {
+      if (!messageId) return api<Thread>(`/api/v1/threads/${encodeURIComponent(threadId)}`);
+      // 逐封阅读只请求所选邮件，自动已读、删除、星标都只作用于这一封。
+      const m = await api<MessageDetail>(`/api/v1/messages/${messageId}`);
+      return { threadId: m.threadId, subject: m.subject, messages: [m] };
+    },
   });
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [acting, setActing] = useState<string | null>(null);
@@ -331,18 +341,26 @@ export function ThreadView({
   const [msgMenu, setMsgMenu] = useState<MessageMenuTarget | null>(null);
   const closeMsgMenu = useCallback(() => setMsgMenu(null), []);
 
+  // 合并前的链接可能仍在通知和报告里。切到真实会话后再展示和标记已读。
+  const aliasTarget = query.data && query.data.threadId !== threadId ? query.data : undefined;
+  useEffect(() => {
+    if (!aliasTarget || query.isFetching) return;
+    cacheResolvedThread(qc, aliasTarget, messageId, query.dataUpdatedAt);
+    onResolveThread(aliasTarget.threadId);
+  }, [aliasTarget, query.isFetching, query.dataUpdatedAt, qc, messageId, onResolveThread]);
+
   // 打开会话时把未读邮件标为已读（每个会话只自动标一次，之后手动标未读不会被立刻改回）
   const markedRead = useRef(false);
   useEffect(() => {
     const unread = (query.data?.messages ?? []).filter((m) => !m.seen).map((m) => m.id);
-    if (markedRead.current || !query.data) return;
+    if (markedRead.current || !query.data || aliasTarget) return;
     markedRead.current = true;
     const copies = merged ? (query.data.copyThreadIds ?? []) : [];
     if (!unread.length && !copies.length) return;
     Promise.all([unread.length && batchAction(unread, 'read'), copies.length && threadBatchAction(copies, 'read')])
       .then(() => qc.invalidateQueries({ queryKey: ['threads'] }))
       .catch((e: Error) => message.warning(t.reader.markReadFailed(e.message)));
-  }, [query.data, qc, message, merged]);
+  }, [query.data, qc, message, merged, aliasTarget]);
 
   // done：成功后提示并离开这个会话（onDone）；返回是否成功
   const act = async (action: BatchAction, ids: number[], done?: string) => {
@@ -354,7 +372,7 @@ export function ThreadView({
       const [res] = await Promise.all([ids.length ? batchAction(ids, action) : null, copies.length && threadBatchAction(copies, action as ThreadBatchAction)]);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['threads'] }),
-        qc.invalidateQueries({ queryKey: ['thread', threadId] }),
+        qc.invalidateQueries({ queryKey: readerKey(threadId) }),
         ...(action === 'dismiss_needs_reply' || action === 'restore_needs_reply' ? [qc.invalidateQueries({ queryKey: ['analytics'] })] : []),
       ]);
       if (done) {
@@ -378,7 +396,7 @@ export function ThreadView({
       await batchAction([messageId], action);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['threads'] }),
-        qc.invalidateQueries({ queryKey: ['thread', threadId] }),
+        qc.invalidateQueries({ queryKey: readerKey(threadId) }),
         qc.invalidateQueries({ queryKey: ['analytics'] }),
       ]);
       message.success(dismissed ? t.insight.markedNoReplyNeeded : t.insight.restoredNeedsReply);
@@ -399,7 +417,7 @@ export function ThreadView({
     });
   }, [query.data]);
 
-  if (query.isPending) {
+  if (query.isPending || aliasTarget) {
     return (
       <Flex align="center" justify="center" style={{ height: '100%' }}>
         <Spin />
@@ -573,7 +591,7 @@ export function ThreadView({
             }
           />
         ))}
-        <ThreadDrafts threadId={threadId} />
+        <ThreadDrafts threadId={query.data.threadId} messageId={messageId} />
       </div>
       <MessageContextMenu
         target={msgMenu}

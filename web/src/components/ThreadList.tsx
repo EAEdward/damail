@@ -6,7 +6,6 @@ import {
   DeleteOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
-  PaperClipOutlined,
   StarFilled,
   StarOutlined,
   SyncOutlined,
@@ -14,18 +13,19 @@ import {
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Checkbox, Empty, Flex, Listy, Segmented, Spin, Tooltip, Typography, theme, type ListyRef } from 'antd';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { api, threadBatchAction, withCopies, type ThreadBatchAction, type ThreadSummary } from '../api';
+import { api, batchAction, threadBatchAction, withCopies, type MailLayout, type ThreadBatchAction, type ThreadSummary } from '../api';
 import { t } from '../i18n';
 import { useAccounts, useFolders } from '../hooks/data';
-import { accountAddresses, colorFor, shortAliasLabel, shortDate } from '../lib/format';
-import { WaitingLine } from './FollowUp';
-import { InsightTags } from './Insight';
-import { LabelTags } from './Labels';
+import { accountAddresses, shortAliasLabel } from '../lib/format';
+import { mailRowId, type MailRow } from '../lib/mailLayout';
+import { threadAccounts } from '../lib/threadAccounts';
 import { SenderAvatar } from './SenderAvatar';
 import { ThreadContextMenu, type ThreadMenuTarget } from './ThreadContextMenu';
+import { ThreadRowContent } from './ThreadRowContent';
 import { isTouchDevice, useIsMobile } from '../lib/responsive';
 
 type Props = {
+  layout: MailLayout;
   view: string;
   accountId: string | null;
   folderId: string | null;
@@ -36,9 +36,9 @@ type Props = {
   inJunk?: boolean;
   q: string;
   selected: string | null;
-  onSelect: (threadId: string) => void;
+  onSelect: (row: MailRow) => void;
   /** 批量归档 / 删除后，当前打开的会话可能已经不在列表里 */
-  onRemoved?: (threadIds: string[]) => void;
+  onRemoved?: (rowIds: string[]) => void;
   /** 只看未读（顶栏的「全部 / 未读」切换） */
   unreadOnly?: boolean;
   onUnreadOnly?: (on: boolean) => void;
@@ -65,8 +65,10 @@ function useElementHeight<T extends HTMLElement>(enabled = true) {
   return [ref, height] as const;
 }
 
-export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, q, selected, onSelect, onRemoved, unreadOnly, onUnreadOnly }: Props) {
+export function ThreadList({ layout, view, accountId, folderId, alias, inTrash, inJunk, q, selected, onSelect, onRemoved, unreadOnly, onUnreadOnly }: Props) {
   const { token } = theme.useToken();
+  const single = layout === 'list';
+  const wording = single ? t.threads.individual : t.threads;
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
   const mobile = useIsMobile();
@@ -75,7 +77,6 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
   const accounts = useAccounts();
   const folders = useFolders();
   const [boxRef, height] = useElementHeight<HTMLDivElement>(useVirtual);
-  const multiAccount = (accounts.data?.length ?? 0) > 1;
   const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
 
   // 同步目标：单个邮箱或文件夹视图只同步该邮箱；全部邮箱视图同步所有已启用邮箱
@@ -121,11 +122,12 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
   const apiQ = unread ? `${q} is:unread`.trim() : q;
 
   const query = useInfiniteQuery({
-    queryKey: ['threads', { view, accountId, folderId, alias: alias ?? null, q: apiQ }],
+    queryKey: ['threads', { layout, view, accountId, folderId, alias: alias ?? null, q: apiQ }],
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) => {
       const p = new URLSearchParams();
       if (!folderId && !accountId) p.set('view', view);
+      if (single) p.set('group', 'message');
       if (accountId) p.set('account', accountId);
       if (folderId) p.set('folder', folderId);
       if (alias) p.set('alias', alias);
@@ -137,24 +139,27 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
     getNextPageParam: (last) => last.nextCursor,
   });
 
-  const loaded = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
+  const loaded = useMemo(
+    () => query.data?.pages.flatMap((p) => p.items.map((row) => ({ ...row, rowId: mailRowId(row, layout) }))) ?? [],
+    [query.data, layout],
+  );
 
   // 只看未读时，打开的会话会被标为已读、从结果里消失；在原来的位置留着它，直到打开别的会话或切换列表
-  const kept = useRef<{ item: ThreadSummary; index: number } | null>(null);
+  const kept = useRef<{ item: MailRow; index: number } | null>(null);
   const items = useMemo(() => {
     const k = kept.current;
-    if (!unread || !selected || !k || k.item.threadId !== selected || loaded.some((x) => x.threadId === selected)) return loaded;
+    if (!unread || !selected || !k || k.item.rowId !== selected || loaded.some((x) => x.rowId === selected)) return loaded;
     const next = [...loaded];
     next.splice(Math.min(k.index, next.length), 0, { ...k.item, unread: false });
     return next;
   }, [loaded, unread, selected]);
   useEffect(() => {
-    const index = selected ? loaded.findIndex((x) => x.threadId === selected) : -1;
+    const index = selected ? loaded.findIndex((x) => x.rowId === selected) : -1;
     if (unread && index >= 0) kept.current = { item: loaded[index]!, index };
   }, [loaded, unread, selected]);
 
   // 切换视图时重建列表，滚动位置回到顶部，并清空多选
-  const listKey = `${view}|${accountId}|${folderId}|${apiQ}`;
+  const listKey = `${layout}|${view}|${accountId}|${folderId}|${alias ?? ''}|${apiQ}`;
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const anchor = useRef<string | null>(null);
   const [acting, setActing] = useState<ThreadBatchAction | null>(null);
@@ -167,7 +172,7 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
   useEffect(() => {
     setChecked((prev) => {
       if (!prev.size) return prev;
-      const present = new Set(items.map((x) => x.threadId));
+      const present = new Set(items.map((x) => x.rowId));
       const next = new Set([...prev].filter((id) => present.has(id)));
       return next.size === prev.size ? prev : next;
     });
@@ -183,37 +188,37 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
   }, [checked.size]);
 
   /** 勾选单个会话；按住 Shift 时选中上次勾选位置到这里之间的全部会话 */
-  const toggle = (threadId: string, shift: boolean) => {
+  const toggle = (rowId: string, shift: boolean) => {
     setChecked((prev) => {
       const next = new Set(prev);
-      const on = !prev.has(threadId);
-      const from = anchor.current ? items.findIndex((t) => t.threadId === anchor.current) : -1;
-      const to = items.findIndex((t) => t.threadId === threadId);
+      const on = !prev.has(rowId);
+      const from = anchor.current ? items.findIndex((t) => t.rowId === anchor.current) : -1;
+      const to = items.findIndex((t) => t.rowId === rowId);
       if (shift && from >= 0 && to >= 0) {
         const [a, b] = from < to ? [from, to] : [to, from];
         for (const t of items.slice(a, b + 1)) {
-          if (on) next.add(t.threadId);
-          else next.delete(t.threadId);
+          if (on) next.add(t.rowId);
+          else next.delete(t.rowId);
         }
-      } else if (on) next.add(threadId);
-      else next.delete(threadId);
+      } else if (on) next.add(rowId);
+      else next.delete(rowId);
       return next;
     });
-    anchor.current = threadId;
+    anchor.current = rowId;
   };
 
-  const allChecked = items.length > 0 && items.every((t) => checked.has(t.threadId));
-  const checkedItems = items.filter((t) => checked.has(t.threadId));
+  const allChecked = items.length > 0 && items.every((t) => checked.has(t.rowId));
+  const checkedItems = items.filter((t) => checked.has(t.rowId));
   const anyUnread = checkedItems.some((t) => t.unread);
   const anyUnstarred = checkedItems.some((t) => !t.flagged);
 
   /** 批量操作：默认对已勾选的会话，右键菜单传入要操作的会话 */
-  const runBatch = async (action: ThreadBatchAction, threadIds?: string[]) => {
-    const ids = threadIds ?? [...checked];
+  const runBatch = async (action: ThreadBatchAction, targets = checkedItems) => {
+    const ids = targets.map((row) => row.rowId);
     if (!ids.length) return;
     if (action === 'delete') {
       const ok = await modal.confirm({
-        title: t.threads.deleteForeverTitle(ids.length),
+        title: wording.deleteForeverTitle(ids.length),
         content: t.threads.deleteForeverContent,
         okText: t.threads.deleteForever,
         okButtonProps: { danger: true },
@@ -222,8 +227,9 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
     }
     setActing(action);
     try {
-      // 合并了副本的会话，副本一起处理
-      const res = await threadBatchAction(withCopies(ids.map((id) => items.find((x) => x.threadId === id) ?? { threadId: id })), action);
+      const res = single
+        ? await batchAction(targets.map((row) => row.latestMessageId), action)
+        : await threadBatchAction(withCopies(targets), action);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['threads'] }),
         qc.invalidateQueries({ queryKey: ['thread'] }),
@@ -246,21 +252,21 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
 
   // ---- 右键菜单：右键已勾选的会话时对全部勾选的操作，否则只对这一个（不改变勾选） ----
   const [menu, setMenu] = useState<ThreadMenuTarget | null>(null);
-  const openMenu = (e: React.MouseEvent, th: ThreadSummary) => {
+  const openMenu = (e: React.MouseEvent, th: MailRow) => {
     // 按住 Shift 右键仍然是浏览器自己的菜单（复制文字等）
     if (e.shiftKey) return;
     e.preventDefault();
-    const multi = checked.has(th.threadId) && checked.size > 1;
-    setMenu({ x: e.clientX, y: e.clientY, multi, threads: multi ? items.filter((x) => checked.has(x.threadId)) : [th] });
+    const multi = checked.has(th.rowId) && checked.size > 1;
+    setMenu({ x: e.clientX, y: e.clientY, multi, threads: multi ? items.filter((x) => checked.has(x.rowId)) : [th] });
   };
-  const menuTarget = menu && !menu.multi ? menu.threads[0]!.threadId : null;
+  const menuTarget = menu && !menu.multi ? menu.threads[0]!.rowId : null;
 
   // ---- 鼠标拖选：按住一行上下拖动，经过的会话都勾上；从已勾选的行开始拖则取消勾选 ----
   const listRef = useRef<ListyRef>(null);
   const scrollTop = useRef(0);
   const itemsRef = useRef(items);
   itemsRef.current = items;
-  const indexById = useMemo(() => new Map(items.map((t, i) => [t.threadId, i])), [items]);
+  const indexById = useMemo(() => new Map(items.map((t, i) => [t.rowId, i])), [items]);
   const drag = useRef<{ start: number; base: Set<string>; on: boolean; x: number; y: number; active: boolean } | null>(null);
   // 拖选结束时松开鼠标会触发一次 click，不能让它再去打开或勾选会话
   const suppressClick = useRef(false);
@@ -279,11 +285,11 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
     const [a, b] = end < d.start ? [end, d.start] : [d.start, end];
     const next = new Set(d.base);
     for (const t of list.slice(a, b + 1)) {
-      if (d.on) next.add(t.threadId);
-      else next.delete(t.threadId);
+      if (d.on) next.add(t.rowId);
+      else next.delete(t.rowId);
     }
     setChecked(next);
-    anchor.current = list[end]?.threadId ?? anchor.current;
+    anchor.current = list[end]?.rowId ?? anchor.current;
   };
 
   // ---- 触屏长按：选中这一行进入多选（相当于桌面上点头像） ----
@@ -294,7 +300,7 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
   };
   // 长按刚触发过：随后的 click / contextmenu 不再打开会话或弹出菜单
   const pressed = useRef(false);
-  const startPress = (e: React.PointerEvent, threadId: string) => {
+  const startPress = (e: React.PointerEvent, rowId: string) => {
     if (e.pointerType !== 'touch') return;
     cancelPress();
     pressed.current = false;
@@ -302,7 +308,7 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
       press.current = null;
       pressed.current = true;
       navigator.vibrate?.(10);
-      toggle(threadId, false);
+      toggle(rowId, false);
     }, 450);
     press.current = { timer, x: e.clientX, y: e.clientY };
   };
@@ -312,12 +318,12 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
   };
   useEffect(() => cancelPress, []);
 
-  const startDrag = (e: React.PointerEvent, threadId: string) => {
-    startPress(e, threadId);
+  const startDrag = (e: React.PointerEvent, rowId: string) => {
+    startPress(e, rowId);
     if (e.button !== 0 || e.pointerType !== 'mouse' || e.shiftKey || e.metaKey || e.ctrlKey) return;
-    const start = indexById.get(threadId);
+    const start = indexById.get(rowId);
     if (start === undefined) return;
-    drag.current = { start, base: new Set(checked), on: !checked.has(threadId), x: e.clientX, y: e.clientY, active: false };
+    drag.current = { start, base: new Set(checked), on: !checked.has(rowId), x: e.clientX, y: e.clientY, active: false };
     const move = (ev: PointerEvent) => {
       const d = drag.current;
       if (!d) return;
@@ -382,14 +388,13 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
     }
   };
 
-  const renderItem = (th: ThreadSummary) => {
-    const sender = th.participants.length ? th.participants.join(t.threads.participantSep) : th.from.name || th.from.address || t.threads.unknownSender;
-    const isChecked = checked.has(th.threadId);
+  const renderItem = (th: MailRow) => {
+    const isChecked = checked.has(th.rowId);
     return (
       <div
-        className={`thread-item${th.unread ? ' unread' : ''}${th.threadId === selected ? ' active' : ''}${isChecked ? ' checked' : ''}${th.threadId === menuTarget ? ' context' : ''}${th === items[0] ? ' first' : ''}${th === items.at(-1) ? ' last' : ''}`}
-        data-index={indexById.get(th.threadId)}
-        onPointerDown={(e) => startDrag(e, th.threadId)}
+        className={`thread-item${th.unread ? ' unread' : ''}${th.rowId === selected ? ' active' : ''}${isChecked ? ' checked' : ''}${th.rowId === menuTarget ? ' context' : ''}${th === items[0] ? ' first' : ''}${th === items.at(-1) ? ' last' : ''}`}
+        data-index={indexById.get(th.rowId)}
+        onPointerDown={(e) => startDrag(e, th.rowId)}
         onPointerMove={movePress}
         onPointerUp={cancelPress}
         onPointerCancel={cancelPress}
@@ -408,9 +413,9 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
             return;
           }
           // 已经在多选时，点击整行等于勾选，避免误打开
-          if (checked.size && !e.metaKey && !e.ctrlKey) return toggle(th.threadId, e.shiftKey);
-          if (e.metaKey || e.ctrlKey || e.shiftKey) return toggle(th.threadId, e.shiftKey);
-          onSelect(th.threadId);
+          if (checked.size && !e.metaKey && !e.ctrlKey) return toggle(th.rowId, e.shiftKey);
+          if (e.metaKey || e.ctrlKey || e.shiftKey) return toggle(th.rowId, e.shiftKey);
+          onSelect(th);
         }}
       >
         {/* 点头像选中，选中后头像换成对勾 */}
@@ -418,10 +423,10 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
           type="button"
           className="thread-lead"
           aria-pressed={isChecked}
-          aria-label={isChecked ? t.threads.deselect : t.threads.select}
+          aria-label={isChecked ? t.threads.deselect : wording.select}
           onClick={(e) => {
             e.stopPropagation();
-            if (!suppressClick.current) toggle(th.threadId, e.shiftKey);
+            if (!suppressClick.current) toggle(th.rowId, e.shiftKey);
           }}
         >
           {isChecked ? (
@@ -432,113 +437,11 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
             <SenderAvatar address={th.from.address} name={th.from.name || th.from.address || '?'} />
           )}
         </button>
-        <div className="thread-body">
-          {mobile ? (
-            <>
-              <div className="line">
-                <Typography.Text strong={th.unread} className="ellipsis" style={{ flex: 1 }}>
-                  {sender}
-                </Typography.Text>
-                {th.messageCount > 1 && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{th.messageCount}</Typography.Text>}
-                {th.hasAttachments && <PaperClipOutlined style={{ color: token.colorTextSecondary }} />}
-                {th.flagged && <StarFilled style={{ color: token.colorWarning }} />}
-                <Typography.Text type="secondary" style={{ fontSize: 12, flex: 'none' }}>
-                  {shortDate(th.lastDate)}
-                </Typography.Text>
-              </div>
-              <div className="line" style={{ marginTop: 2 }}>
-                <Typography.Text strong={th.unread} className="ellipsis thread-subject-mobile">
-                  {th.subject || t.threads.noSubject}
-                </Typography.Text>
-              </div>
-              <div className="line" style={{ marginTop: 2 }}>
-                {th.waiting ? (
-                  <WaitingLine waiting={th.waiting} />
-                ) : (
-                  <Typography.Text type="secondary" className="ellipsis" style={{ fontSize: 13 }}>
-                    {th.snippet || ' '}
-                  </Typography.Text>
-                )}
-              </div>
-              {(Boolean(th.insight?.category || th.insight?.needsReply || th.risk) ||
-                th.labels.length > 0 ||
-                Boolean(showAliasPill && th.alias) ||
-                (!showAliasPill && multiAccount && th.accountIds.length > 0)) && (
-                <div className="thread-tags thread-tags-mobile" style={{ marginTop: 4 }}>
-                  <InsightTags insight={th.insight} risk={th.risk} />
-                  <LabelTags labels={th.labels} />
-                  {showAliasPill && th.alias && (
-                    <span className="thread-alias-pill" title={th.alias}>
-                      <i style={{ background: colorFor(th.alias.toLowerCase()) }} />
-                      <span>{shortAliasLabel(th.alias, targetAddrs)}</span>
-                    </span>
-                  )}
-                  {!showAliasPill &&
-                    multiAccount &&
-                    th.accountIds.map((id) => {
-                      const acc = accountById.get(id);
-                      return acc ? (
-                        <span key={id} className="thread-account" title={acc.email}>
-                          <i style={{ background: acc.color ?? colorFor(acc.id) }} />
-                          <span>{acc.name}</span>
-                        </span>
-                      ) : null;
-                    })}
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              <div className="line">
-                {th.unread ? <span className="unread-dot" /> : <span style={{ width: 8, flex: 'none' }} />}
-                <Typography.Text strong={th.unread} className="ellipsis" style={{ flex: 1 }}>
-                  {sender}
-                </Typography.Text>
-                {th.messageCount > 1 && <Typography.Text type="secondary">{th.messageCount}</Typography.Text>}
-                {th.hasAttachments && <PaperClipOutlined style={{ color: token.colorTextSecondary }} />}
-                {th.flagged && <StarFilled style={{ color: token.colorWarning }} />}
-                <Typography.Text type="secondary" style={{ fontSize: 12, flex: 'none' }}>
-                  {shortDate(th.lastDate)}
-                </Typography.Text>
-              </div>
-              <div className="line" style={{ paddingLeft: 14, marginTop: 2 }}>
-                <Typography.Text strong={th.unread} className="ellipsis thread-subject">
-                  {th.subject || t.threads.noSubject}
-                </Typography.Text>
-                <span className="thread-tags">
-                  <InsightTags insight={th.insight} risk={th.risk} />
-                  <LabelTags labels={th.labels} />
-                  {showAliasPill && th.alias && (
-                    <span className="thread-alias-pill" title={th.alias}>
-                      <i style={{ background: colorFor(th.alias.toLowerCase()) }} />
-                      <span>{shortAliasLabel(th.alias, targetAddrs)}</span>
-                    </span>
-                  )}
-                  {!showAliasPill &&
-                    multiAccount &&
-                    th.accountIds.map((id) => {
-                      const acc = accountById.get(id);
-                      return acc ? (
-                        <span key={id} className="thread-account" title={acc.email}>
-                          <i style={{ background: acc.color ?? colorFor(acc.id) }} />
-                          <span>{acc.name}</span>
-                        </span>
-                      ) : null;
-                    })}
-                </span>
-              </div>
-              <div className="line" style={{ paddingLeft: 14, marginTop: 2 }}>
-                {th.waiting ? (
-                  <WaitingLine waiting={th.waiting} />
-                ) : (
-                  <Typography.Text type="secondary" className="ellipsis" style={{ fontSize: 13 }}>
-                    {th.snippet || ' '}
-                  </Typography.Text>
-                )}
-              </div>
-            </>
-          )}
-        </div>
+        <ThreadRowContent
+          thread={th}
+          accounts={threadAccounts(th.accountIds, accountById, scopedToSingle)}
+          aliasBadge={showAliasPill && th.alias ? { address: th.alias, label: shortAliasLabel(th.alias, targetAddrs) } : null}
+        />
       </div>
     );
   };
@@ -575,13 +478,14 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
         checked={allChecked}
         disabled={!items.length}
         indeterminate={checked.size > 0 && !allChecked}
-        aria-label={t.threads.selectAll}
-        onChange={(e) => setChecked(e.target.checked ? new Set(items.map((x) => x.threadId)) : new Set())}
+        aria-label={wording.selectAll}
+        onChange={(e) => setChecked(e.target.checked ? new Set(items.map((x) => x.rowId)) : new Set())}
       />
       {checked.size ? (
         <>
-          <Typography.Text strong style={{ whiteSpace: 'nowrap' }}>
-            {t.threads.selected(checked.size)}
+          <Typography.Text strong aria-label={wording.selected(checked.size)} style={{ whiteSpace: 'nowrap' }}>
+            <span className="thread-selected-label">{wording.selected(checked.size)}</span>
+            <span className="thread-selected-count">{checked.size}</span>
           </Typography.Text>
           <Flex gap={2} style={{ marginLeft: 'auto' }}>
             {inJunk ? batchButton('inbox', t.threads.moveToInbox, <InboxOutlined />) : batchButton('archive', t.threads.archive, <ContainerOutlined />)}
@@ -598,8 +502,8 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
       ) : (
         <>
           <Typography.Text type="secondary" ellipsis style={{ fontSize: 12, flex: 1, minWidth: 0 }}>
-            {query.hasNextPage ? t.threads.loaded(items.length) : t.threads.total(items.length)}
-            {items.length > 0 && !touch && ` · ${t.threads.dragHint}`}
+            {query.hasNextPage ? wording.loaded(items.length) : wording.total(items.length)}
+            {items.length > 0 && !touch && <span className="thread-drag-hint"> · {t.threads.dragHint}</span>}
           </Typography.Text>
           {filterable && (
             <Segmented
@@ -630,9 +534,9 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
   );
 
   return (
-    <Flex vertical style={{ height: '100%' }}>
+    <Flex vertical className="thread-panel" style={{ height: '100%' }}>
       {toolbar}
-      <ThreadContextMenu target={menu} inTrash={inTrash} inJunk={inJunk} onClose={() => setMenu(null)} onOpen={onSelect} runBatch={(a, ids) => void runBatch(a, ids)} />
+      <ThreadContextMenu single={single} target={menu} inTrash={inTrash} inJunk={inJunk} onClose={() => setMenu(null)} onOpen={onSelect} runBatch={runBatch} />
       <div ref={boxRef} className={`thread-list${dragging ? ' dragging' : ''}`} style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
         {query.isPending ? (
           <Flex align="center" justify="center" style={{ height: '100%' }}>
@@ -647,7 +551,7 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
             <Empty
               description={
                 unread ? (
-                  t.threads.noUnread
+                  wording.noUnread
                 ) : q ? (
                   t.threads.noMatches
                 ) : view === 'waiting' && !accountId && !folderId ? (
@@ -671,13 +575,13 @@ export function ThreadList({ view, accountId, folderId, alias, inTrash, inJunk, 
           </Flex>
         ) : (
           (!useVirtual || height > 0) && (
-            <Listy<ThreadSummary>
+            <Listy<MailRow>
               ref={listRef}
               key={listKey}
               virtual={useVirtual}
               height={useVirtual ? height : undefined}
               items={items}
-              rowKey="threadId"
+              rowKey="rowId"
               classNames={{ item: 'thread-row' }}
               styles={useVirtual ? undefined : { root: { height: '100%', maxHeight: '100%', overflowY: 'auto' } }}
               itemRender={renderItem}

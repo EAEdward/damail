@@ -13,6 +13,7 @@ import {
   Alert,
   App,
   AutoComplete,
+  type AutoCompleteProps,
   Badge,
   Button,
   Card,
@@ -39,25 +40,18 @@ import { useEffect, useState } from 'react';
 import { Navigate, useSearchParams } from 'react-router';
 import { api, type AiChannel, type AiChannelStatus, type AiEffort, type AiProvider, type AiSettings, type Insight, type ModelPrice } from '../../api';
 import { InsightCard } from '../../components/Insight';
+import { channelModels, reconcileModels, updatePickedModels, type ModelFields } from '../../lib/aiModels';
 import { fromNow } from '../../lib/format';
 import { horizontalForm, tip } from '../../lib/form';
 import { t } from '../../i18n';
 
 type Which = 'default' | 'assistant' | 'translate';
 
-type FormValues = {
+type FormValues = ModelFields & {
   enabled: boolean;
-  channelId: string;
-  model: string;
   effort: AiEffort;
-  // '' 表示跟随默认渠道
-  assistantChannelId: string;
-  assistantModel?: string;
   // '' 表示服务商默认
   assistantEffort: AiEffort | '';
-  // '' 表示跟随默认渠道
-  translateChannelId: string;
-  translateModel?: string;
   translateLanguage: string;
 };
 
@@ -141,8 +135,31 @@ const newId = () => Math.random().toString(36).slice(2, 10);
 
 const toChannelInput = ({ hasApiKey: _h, apiKeyHint: _k, ...ch }: ChannelDraft) => ch;
 
-// 说明按当前界面语言从 t.aiSettings.claudeHints 取
-const CLAUDE_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
+// 重新打开下拉框时显示整个渠道的模型，只有正在输入的文字才用于搜索。
+function ModelInput(props: AutoCompleteProps<string, { value: string; label: string }>) {
+  const [searching, setSearching] = useState(false);
+  return (
+    <AutoComplete
+      {...props}
+      showSearch={{
+        onSearch: () => setSearching(true),
+        filterOption: (input, option) => !searching || !!option?.value.toLowerCase().includes(input.trim().toLowerCase()),
+      }}
+      onSelect={(value, option) => {
+        setSearching(false);
+        props.onSelect?.(value, option);
+      }}
+      onBlur={(event) => {
+        setSearching(false);
+        props.onBlur?.(event);
+      }}
+      onOpenChange={(open) => {
+        if (!open) setSearching(false);
+        props.onOpenChange?.(open);
+      }}
+    />
+  );
+}
 
 // OpenAI 兼容接口的 reasoning_effort 一般只认 low / medium / high
 const effortOptions = (provider: AiProvider) =>
@@ -168,7 +185,10 @@ function SyncModelsModal({
     return kept.length ? kept : upstream;
   });
   const [keyword, setKeyword] = useState('');
-  const shown = upstream.filter((m) => m.toLowerCase().includes(keyword.trim().toLowerCase()));
+  const query = keyword.trim().toLowerCase();
+  const shown = upstream.filter((m) => m.toLowerCase().includes(query));
+  const selected = new Set(picked);
+  const select = (targets: string[], checked: boolean) => setPicked((prev) => updatePickedModels(prev, targets, checked));
 
   return (
     <Modal
@@ -183,18 +203,18 @@ function SyncModelsModal({
       <Typography.Paragraph type="secondary">{t.aiSettings.pickModels}</Typography.Paragraph>
       <Flex gap={8} style={{ marginBottom: 12 }}>
         <Input.Search allowClear placeholder={t.aiSettings.searchModels} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
-        <Button onClick={() => setPicked([...new Set([...picked, ...shown])])}>{t.aiSettings.selectAll(!!keyword)}</Button>
-        <Button onClick={() => setPicked(picked.filter((m) => !shown.includes(m)))}>{t.aiSettings.clearAll(!!keyword)}</Button>
+        <Button onClick={() => select(shown, true)}>{t.aiSettings.selectAll(!!query)}</Button>
+        <Button onClick={() => select(shown, false)}>{t.aiSettings.clearAll(!!query)}</Button>
       </Flex>
       <div style={{ maxHeight: 360, overflow: 'auto' }}>
         {shown.length ? (
-          <Checkbox.Group value={picked} onChange={(v) => setPicked(v as string[])} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <Flex vertical gap={6} role="group">
             {shown.map((m) => (
-              <Checkbox key={m} value={m}>
+              <Checkbox key={m} checked={selected.has(m)} onChange={(e) => select([m], e.target.checked)}>
                 <Typography.Text style={{ fontFamily: 'var(--ant-font-family-code)' }}>{m}</Typography.Text>
               </Checkbox>
             ))}
-          </Checkbox.Group>
+          </Flex>
         ) : (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t.aiSettings.noMatch} />
         )}
@@ -583,20 +603,18 @@ export function AiSettingsPage() {
 
   // 下拉选项：渠道的模型列表；Anthropic 渠道还没同步过时给出常用的 Claude 模型
   const modelOptions = (ch?: ChannelDraft) => {
-    const list = ch?.models.length ? ch.models : ch?.provider === 'anthropic' ? CLAUDE_MODELS : [];
-    return list.map((m) => {
+    return channelModels(ch).map((m) => {
       const hint = ch?.provider === 'anthropic' ? t.aiSettings.claudeHints[m] : undefined;
       return { value: m, label: hint ? t.aiSettings.withHint(m, hint) : m };
     });
   };
   const channelOptions = channels.map((c) => ({ value: c.id, label: c.name }));
 
-  const filterOption = (input: string, option?: { value: string }) => !!option?.value.toLowerCase().includes(input.trim().toLowerCase());
-
   const payload = (v: FormValues) => ({
     ...v,
     channels: channels.map(toChannelInput),
     channelId: v.channelId ?? '',
+    model: v.model?.trim() ?? '',
     assistantChannelId: v.assistantChannelId || null,
     assistantModel: v.assistantModel?.trim() || null,
     assistantEffort: v.assistantEffort || null,
@@ -611,7 +629,7 @@ export function AiSettingsPage() {
     try {
       await api('/api/admin/ai', { method: 'PUT', body: payload(values) });
       message.success(t.common.saved);
-      await qc.invalidateQueries({ queryKey: ['ai-settings'] });
+      await Promise.all([qc.invalidateQueries({ queryKey: ['ai-settings'] }), qc.invalidateQueries({ queryKey: ['assistant-models'] })]);
     } catch (e) {
       message.error((e as Error).message);
     } finally {
@@ -646,30 +664,23 @@ export function AiSettingsPage() {
     }
   };
 
-  // 默认渠道换了以后，原来的模型不在新渠道的列表里就换成列表里的第一个
-  const pickDefaultChannel = (id: string, list = channels) => {
-    const ch = list.find((c) => c.id === id);
-    const model = form.getFieldValue('model') as string | undefined;
-    if (ch?.models.length && !ch.models.includes(model ?? '')) form.setFieldValue('model', ch.models[0]);
-    else if (ch?.provider === 'anthropic' && !ch.models.length && !model?.startsWith('claude')) form.setFieldValue('model', CLAUDE_MODELS[0]!);
+  const updateChannels = (next: ChannelDraft[], ids: Partial<Pick<ModelFields, 'channelId' | 'assistantChannelId' | 'translateChannelId'>> = {}) => {
+    // Select 的 onChange 触发时表单里已经是新值，旧渠道取自本次渲染。
+    const values = form.getFieldsValue(true) as FormValues;
+    const selection = reconcileModels(
+      { ...values, channels, channelId, assistantChannelId, translateChannelId },
+      { ...values, channels: next, ...ids },
+    );
+    setChannels(next);
+    form.setFieldsValue({ ...selection, channelId: selection.channelId || undefined });
   };
 
   const saveChannel = (ch: ChannelDraft) => {
     const exists = channels.some((c) => c.id === ch.id);
     const next = exists ? channels.map((c) => (c.id === ch.id ? ch : c)) : [...channels, ch];
-    setChannels(next);
+    updateChannels(next, channels.length ? {} : { channelId: ch.id });
     setEditing(null);
-    if (!channelId) {
-      form.setFieldValue('channelId', ch.id);
-      pickDefaultChannel(ch.id, next);
-    }
     message.info(t.aiSettings.channelUpdated);
-  };
-
-  const removeChannel = (id: string) => {
-    setChannels(channels.filter((c) => c.id !== id));
-    if (assistantChannelId === id) form.setFieldsValue({ assistantChannelId: '', assistantModel: '' });
-    if (translateChannelId === id) form.setFieldsValue({ translateChannelId: '', translateModel: '' });
   };
 
   if (oldTab === 'requests' || oldTab === 'stats') return <Navigate to={`/ai/${oldTab}`} replace />;
@@ -825,17 +836,14 @@ export function AiSettingsPage() {
                     render: (_, ch) => (
                       <Space size={0}>
                         <Button type="text" size="small" icon={<EditOutlined />} aria-label={t.common.edit} onClick={() => setEditing(ch)} />
-                        <Tooltip title={ch.id === channelId ? t.aiSettings.cantDeleteDefault : undefined}>
-                          <Button
-                            type="text"
-                            size="small"
-                            danger
-                            icon={<DeleteOutlined />}
-                            aria-label={t.common.delete}
-                            disabled={ch.id === channelId}
-                            onClick={() => removeChannel(ch.id)}
-                          />
-                        </Tooltip>
+                        <Button
+                          type="text"
+                          size="small"
+                          danger
+                          icon={<DeleteOutlined />}
+                          aria-label={t.common.delete}
+                          onClick={() => updateChannels(channels.filter((c) => c.id !== ch.id))}
+                        />
                       </Space>
                     ),
                   },
@@ -869,10 +877,18 @@ export function AiSettingsPage() {
                       {t.aiSettings.defaultDesc}
                     </Typography.Paragraph>
                     <Form.Item name="channelId" label={t.aiSettings.channel} rules={[{ required: channels.length > 0, message: t.aiSettings.channelRequired }]}>
-                      <Select options={channelOptions} placeholder={t.aiSettings.addChannelFirst} onChange={(id: string) => pickDefaultChannel(id)} />
+                      <Select
+                        options={channelOptions}
+                        placeholder={channels.length ? t.aiSettings.channelRequired : t.aiSettings.addChannelFirst}
+                        onChange={(id: string) => updateChannels(channels, { channelId: id })}
+                      />
                     </Form.Item>
-                    <Form.Item name="model" label={t.aiSettings.model} rules={[{ required: true, message: t.aiSettings.modelRequired }]}>
-                      <AutoComplete options={modelOptions(defaultChannel)} showSearch={{ filterOption }} placeholder={t.aiSettings.pickOrType} />
+                    <Form.Item
+                      name="model"
+                      label={t.aiSettings.model}
+                      rules={[{ required: channels.length > 0, whitespace: true, message: t.aiSettings.modelRequired }]}
+                    >
+                      <ModelInput options={modelOptions(defaultChannel)} placeholder={t.aiSettings.pickOrType} />
                     </Form.Item>
                     {!isOpenAI(defaultChannel?.provider) && (
                       <Form.Item name="effort" label={t.aiSettings.effort} extra={t.aiSettings.effortExtra} style={{ marginBottom: 0 }}>
@@ -899,7 +915,7 @@ export function AiSettingsPage() {
                     <Form.Item name="assistantChannelId" label={t.aiSettings.channel}>
                       <Select
                         options={[{ value: '', label: t.aiSettings.followChannel(defaultChannel?.name ?? null) }, ...channelOptions]}
-                        onChange={() => form.setFieldValue('assistantModel', '')}
+                        onChange={(id: string) => updateChannels(channels, { assistantChannelId: id })}
                       />
                     </Form.Item>
                     <Form.Item
@@ -907,10 +923,9 @@ export function AiSettingsPage() {
                       label={t.aiSettings.model}
                       rules={[{ required: !followsDefault, whitespace: true, message: t.aiSettings.modelForChannel }]}
                     >
-                      <AutoComplete
+                      <ModelInput
                         allowClear
                         options={modelOptions(assistantChannel)}
-                        showSearch={{ filterOption }}
                         placeholder={followsDefault ? t.aiSettings.followModel(defaultModel || null) : t.aiSettings.pickOrType}
                       />
                     </Form.Item>
@@ -942,7 +957,7 @@ export function AiSettingsPage() {
                     <Form.Item name="translateChannelId" label={t.aiSettings.channel}>
                       <Select
                         options={[{ value: '', label: t.aiSettings.followChannel(defaultChannel?.name ?? null) }, ...channelOptions]}
-                        onChange={() => form.setFieldValue('translateModel', '')}
+                        onChange={(id: string) => updateChannels(channels, { translateChannelId: id })}
                       />
                     </Form.Item>
                     <Form.Item
@@ -950,10 +965,9 @@ export function AiSettingsPage() {
                       label={t.aiSettings.model}
                       rules={[{ required: !translateFollows, whitespace: true, message: t.aiSettings.modelForChannel }]}
                     >
-                      <AutoComplete
+                      <ModelInput
                         allowClear
                         options={modelOptions(translateChannel)}
-                        showSearch={{ filterOption }}
                         placeholder={translateFollows ? t.aiSettings.followModel(defaultModel || null) : t.aiSettings.pickOrType}
                       />
                     </Form.Item>

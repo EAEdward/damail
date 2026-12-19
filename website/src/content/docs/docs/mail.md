@@ -37,7 +37,7 @@ Messages about the same thing are grouped into **threads**, including replies yo
 
 Click **Compose**, or reply, reply all or forward from a message:
 
-- **From**: choose which mailbox to send from; replies default to the mailbox that received the original
+- **From & sending aliases**: choose which mailbox (or configured sending alias) to send from; replies default to the mailbox and matching alias that received the original. Configure sending aliases under **Settings → Accounts**
 - **Recipients**: type them, or **Choose from contacts**, sorted by frequency or recency, with multi-select
 - **Rich text**: bold, font size, color, alignment, lists, quotes, links and tables; paste or drag images into the body
 - **HTML source mode**: paste HTML you wrote yourself and send it as is

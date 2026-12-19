@@ -1,3 +1,4 @@
+import { publishIdentity } from '../lib/liveSession';
 import {
   AlertOutlined,
   ApiOutlined,
@@ -69,6 +70,7 @@ import { categoryOfQuery, categoryQuery, labelOfQuery, labelQuery } from '../lib
 import { CATEGORY_META } from './Insight';
 import { labelHasName, labelName } from './Labels';
 import { AccountSettingsModal } from './AccountSettings';
+import { AccountOrderButton } from './AccountOrderButton';
 import { preloadAssistant } from './Assistant';
 import { ComposeProvider } from './Compose';
 import { NavContextMenu, type NavMenuTarget } from './NavContextMenu';
@@ -223,16 +225,16 @@ const STATUS_TOKEN: Record<Exclude<AccountSummary['status'], 'idle'>, 'colorPrim
   disabled: 'colorTextQuaternary',
 };
 
-export function AppLayout({ username }: { username: string }) {
+export function AppLayout({ username, userId }: { username: string; userId: number }) {
   return (
     <ComposeProvider>
-      <Shell username={username} />
+      <Shell userId={userId} username={username} />
     </ComposeProvider>
   );
 }
 
-function Shell({ username }: { username: string }) {
-  useLiveEvents();
+function Shell({ username, userId }: { username: string; userId: number }) {
+  useLiveEvents(userId);
   const pending = usePendingDrafts();
   const pendingCount = pending.data?.length ?? 0;
   // GitHub 上有更新的正式版本：设置图标、「更新日志」和头像菜单的版本号上挂红点
@@ -463,7 +465,9 @@ function Shell({ username }: { username: string }) {
     const lblsOpen = openKeys.includes('lbls') || selectedKey.startsWith('lbl:');
     const lblUnread = pinnedLabels.reduce((sum, l) => sum + labelCount(l.id).unread, 0);
     const count = (n: number, level: CountLevel = 'total') => (n > 0 ? <NavCount n={n} level={level} /> : null);
-    const group = (label: string, children: NonNullable<MenuProps['items']>) => [{ type: 'group' as const, label, children }];
+    const group = (label: ReactNode, children: NonNullable<MenuProps['items']>, key?: string) => [
+      { type: 'group' as const, ...(key ? { key } : {}), label, children },
+    ];
     const row = (text: string, extra: ReactNode) => (
       <Flex justify="space-between" align="center" gap={8}>
         <span>{text}</span>
@@ -544,7 +548,9 @@ function Shell({ username }: { username: string }) {
             })),
           ],
         },
-        ...(accountItems.length ? group(t.layout.mail.accounts, accountItems) : []),
+        ...(accountItems.length
+          ? group(row(t.layout.mail.accounts, <AccountOrderButton accounts={accounts.data ?? []} compact />), accountItems, 'accounts')
+          : []),
       ],
       drafts: DRAFT_TABS.map((tab) => ({
         key: `/outbox?tab=${tab.key}`,
@@ -756,6 +762,7 @@ function Shell({ username }: { username: string }) {
   const logout = async () => {
     try {
       await api('/api/auth/logout', { method: 'POST' });
+      publishIdentity(null);
     } catch (e) {
       message.error((e as Error).message);
       return;
@@ -1183,7 +1190,7 @@ function Shell({ username }: { username: string }) {
         breakpoint="lg"
         theme="light"
         className={`app-sider${tablet && !panelHidden ? ' app-sider-overlay' : ''}`}
-        style={{ overflow: 'hidden', transition: resizing ? 'none' : undefined }}
+        style={{ transition: resizing ? 'none' : undefined }}
       >
         {/* 固定内容宽度，收起动画时菜单不被挤压换行；按分区重建，切换分区或面板出现时菜单淡入滑入 */}
         {panel}
@@ -1199,17 +1206,17 @@ function Shell({ username }: { username: string }) {
             title={t.layout.resizeHint}
             onPointerDown={(e) => {
               e.preventDefault();
-              const left = e.currentTarget.parentElement!.getBoundingClientRect().left;
+              const startX = e.clientX;
               e.currentTarget.setPointerCapture(e.pointerId);
               setResizing(true);
               const el = e.currentTarget;
-              const move = (ev: PointerEvent) => setSiderWidth(clampWidth(ev.clientX - left));
+              const move = (ev: PointerEvent) => setSiderWidth(clampWidth(siderWidth + ev.clientX - startX));
               const up = (ev: PointerEvent) => {
                 el.removeEventListener('pointermove', move);
                 el.removeEventListener('pointerup', up);
                 el.removeEventListener('pointercancel', up);
                 setResizing(false);
-                resize(ev.clientX - left);
+                resize(siderWidth + ev.clientX - startX);
               };
               el.addEventListener('pointermove', move);
               el.addEventListener('pointerup', up);

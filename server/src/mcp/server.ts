@@ -9,6 +9,7 @@ import { config } from '../config.js';
 import { db } from '../db/index.js';
 import { channels, type Draft } from '../db/schema.js';
 import { CATEGORIES } from '../services/ai.js';
+import { AiBudgetExceeded } from '../services/ai-budget.js';
 import { addIgnored, listContacts, listIgnored, removeIgnored } from '../services/contacts.js';
 import {
   ACTION_TYPES,
@@ -138,9 +139,16 @@ async function attempt<T>(fn: () => Promise<T>) {
   try {
     return json(await fn());
   } catch (err) {
+    if (err instanceof AiBudgetExceeded) {
+      const hint = L('请先征得用户明确同意，再仅为本次调用传入 confirm_budget=true。', 'Ask the user for explicit approval before retrying with confirm_budget=true for this call only.');
+      return error(`ai_budget_exceeded: ${err.message} ${hint}`);
+    }
     return error((err as Error).message);
   }
 }
+
+const confirmBudget = () =>
+  z.boolean().optional().describe(L('仅在预算用尽且用户明确同意本次额外费用后传 true，不可自动确认', 'Set true only after the user explicitly approves extra charges for this call when the budget is exhausted. Never confirm automatically.'));
 
 const addresses = () =>
   z.array(z.string()).optional().describe(L('收件人列表，如 ["张三 <a@b.com>", "c@d.com"]', 'Recipients, e.g. ["Jane Doe <a@b.com>", "c@d.com"]'));
@@ -296,27 +304,29 @@ export function createMcpServer(auth: AuthContext) {
       inputSchema: {
         query: z.string().min(1).max(500).describe(L('自然语言描述', 'Natural language description')),
         limit: z.number().int().min(1).max(50).optional().describe(L('最多返回条数，默认 10', 'Maximum results, default 10')),
+        confirm_budget: confirmBudget(),
       },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async ({ query, limit }) => {
-      const res = await semanticSearch(scope, query, { limit: limit ?? 10 });
-      return json({
-        understood: res.intent,
-        filters: res.filters,
-        keywords: res.keywords,
-        items: res.items.map((m) => ({
-          id: m.id,
-          threadId: m.threadId,
-          account: m.accountEmail,
-          subject: m.subject,
-          from: m.fromName ? `${m.fromName} <${m.fromAddress}>` : m.fromAddress,
-          date: m.date,
-          reason: m.reason,
-          summary: m.summary,
-        })),
-      });
-    },
+    async ({ query, limit, confirm_budget }) =>
+      attempt(async () => {
+        const res = await semanticSearch(scope, query, { limit: limit ?? 10, budgetConfirmed: confirm_budget });
+        return {
+          understood: res.intent,
+          filters: res.filters,
+          keywords: res.keywords,
+          items: res.items.map((m) => ({
+            id: m.id,
+            threadId: m.threadId,
+            account: m.accountEmail,
+            subject: m.subject,
+            from: m.fromName ? `${m.fromName} <${m.fromAddress}>` : m.fromAddress,
+            date: m.date,
+            reason: m.reason,
+            summary: m.summary,
+          })),
+        };
+      }),
   );
 
   server.registerTool(
@@ -511,12 +521,13 @@ export function createMcpServer(auth: AuthContext) {
       inputSchema: {
         id: z.number().int().describe(L('邮件 ID', 'Email ID')),
         force: z.boolean().optional().describe(L('忽略已有译文重新翻译', 'Ignore the saved translation and translate again')),
+        confirm_budget: confirmBudget(),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
-    async ({ id, force }) =>
+    async ({ id, force, confirm_budget }) =>
       attempt(async () => {
-        const t = await translateMessage(scope, id, { force });
+        const t = await translateMessage(scope, id, { force, budgetConfirmed: confirm_budget });
         if (!t) throw new Error(L('邮件不存在', 'Email does not exist'));
         const body = t.body.length > MAX_BODY_CHARS ? L(`${t.body.slice(0, MAX_BODY_CHARS)}\n…[译文过长已截断]`, `${t.body.slice(0, MAX_BODY_CHARS)}\n…[translation truncated]`) : t.body;
         return { id, language: t.language, subject: t.subject, body, model: t.model };

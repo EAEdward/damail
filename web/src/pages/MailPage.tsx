@@ -1,9 +1,9 @@
 import { CloseOutlined, DownOutlined, EditOutlined, InboxOutlined, ScanOutlined, SearchOutlined, SyncOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
-import { App, Button, Drawer, Empty, Flex, Grid, Input, Popover, Splitter, Tag, Typography, theme } from 'antd';
+import { App, Button, Drawer, Empty, Flex, Grid, Input, Popover, Segmented, Splitter, Tag, Typography, theme } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { api, type AliasKind } from '../api';
+import { api, type AliasKind, type CurrentUser, type MailLayout } from '../api';
 import { AiSearchResults } from '../components/AiSearchResults';
 import { useCompose } from '../components/Compose';
 import { CATEGORY_META } from '../components/Insight';
@@ -13,6 +13,8 @@ import { SenderAvatar } from '../components/SenderAvatar';
 import { ThreadList } from '../components/ThreadList';
 import { ThreadView } from '../components/ThreadView';
 import { useAccounts, useFolders, useLabels, useStats } from '../hooks/data';
+import { defaultSenderId } from '../lib/accountOrder';
+import { mailSelection, selectMail } from '../lib/mailLayout';
 import { t, useLocale } from '../i18n';
 import { accountAddresses, accountIconDomain, colorFor, folderLabel, shortAliasLabel, sortFolders } from '../lib/format';
 import { useIsMobile } from '../lib/responsive';
@@ -23,10 +25,12 @@ const SHEET_CATEGORIES = ['finance', 'shipping', 'verification', 'work', 'person
 const ALIAS_GROUP_ORDER: AliasKind[] = ['alias', 'domain', 'plus', 'relay', 'disposable'];
 const MAX_INLINE_ALIASES = 6;
 
-export function MailPage() {
+export function MailPage({ user }: { user: CurrentUser }) {
   const { token } = theme.useToken();
   const { message } = App.useApp();
   const qc = useQueryClient();
+  const [saving, setSaving] = useState(false);
+  const focus = useRef<{ threadId: string; messageId: number } | null>(null);
   // 窄屏（< 992px）改为单栏：列表和详情二选一；手机（< 768px）使用底部抽屉切邮箱 + 可收起搜索栏
   const narrow = !Grid.useBreakpoint().lg;
   const mobile = useIsMobile();
@@ -45,15 +49,16 @@ export function MailPage() {
   const view = params.get('view') ?? 'inbox';
   const accountId = params.get('account');
   const folderId = params.get('folder');
-  const selected = params.get('thread');
-  const hideTop = Boolean(mobile && selected);
+  const aliasParam = !aiMode ? (params.get('alias')?.trim() || null) : null;
+  const threadOnly = aiMode || (view === 'waiting' && !accountId && !folderId && !aliasParam && !q);
+  const { layout, threadId, messageId, selected } = mailSelection(params, user.mailLayout ?? 'thread', threadOnly);
+  const hideTop = Boolean(mobile && threadId);
   const unreadOnly = params.get('filter') === 'unread';
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [moreAliasesOpen, setMoreAliasesOpen] = useState(false);
   const [aliasSearch, setAliasSearch] = useState('');
   const [scanningAccountAliases, setScanningAccountAliases] = useState(false);
-  const aliasParam = !aiMode ? (params.get('alias')?.trim() || null) : null;
   const aliasFilter = aliasParam ?? (accountId && !aiMode ? toOfQuery(q) : null);
   const [searchOpen, setSearchOpen] = useState(Boolean(q) && !(!aliasParam && accountId && !aiMode && Boolean(toOfQuery(q))));
   useEffect(() => {
@@ -65,7 +70,7 @@ export function MailPage() {
   // 某个邮箱的垃圾邮件文件夹，或所有邮箱的垃圾邮件视图：列表上的「归档」换成「移回收件箱」
   const inJunk = folder ? folder.specialUse === '\\Junk' : !accountId && view === 'junk';
   // 全部邮箱视图：同一封邮件收到多个邮箱时列表里合成一条（和服务端 listThreads 的判断一致）
-  const merged = !accountId && !folderId && !aliasParam && !aiMode;
+  const merged = layout === 'thread' && !accountId && !folderId && !aliasParam && !aiMode;
 
   const activeAccountId = folder ? folder.accountId : accountId ? Number(accountId) : null;
   const activeAccount = activeAccountId ? (accounts.data?.find((a) => a.id === activeAccountId) ?? null) : null;
@@ -79,7 +84,7 @@ export function MailPage() {
   const startCompose = () =>
     compose({
       mode: 'new',
-      accountId: activeAccountId ?? accounts.data?.[0]?.id,
+      accountId: activeAccountId ?? defaultSenderId(accounts.data),
       ...(matchedAliasAddr ? { fromAddress: matchedAliasAddr } : {}),
     });
   const [syncRequesting, setSyncRequesting] = useState(false);
@@ -131,11 +136,39 @@ export function MailPage() {
     setParams(next);
   };
 
+  const closeReader = () => setParams(selectMail(params));
+  const changeLayout = async (next: MailLayout) => {
+    if (saving || next === layout) return;
+    // 从列表看完整会话，再切回来时仍然打开刚才读的那封。无选中行的外部链接回到列表。
+    if (threadId) {
+      if (messageId) focus.current = { threadId, messageId };
+      const target = focus.current?.threadId === threadId ? focus.current.messageId : undefined;
+      if (next === 'thread') setParams(selectMail(params, threadId));
+      else if (target) setParams(selectMail(params, threadId, target));
+      else closeReader();
+    }
+    if (next === user.mailLayout) return;
+    const updatePreference = (mailLayout: MailLayout) => {
+      qc.setQueryData<{ needsSetup: boolean; user: CurrentUser | null }>(['auth'], (old) =>
+        old?.user?.id === user.id ? { ...old, user: { ...old.user, mailLayout } } : old,
+      );
+    };
+    updatePreference(next);
+    setSaving(true);
+    try {
+      await api('/api/auth/mail-layout', { method: 'PUT', body: { mailLayout: next } });
+    } catch (e) {
+      updatePreference(user.mailLayout);
+      message.error((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const onSearch = (raw: string, ai = aiMode) => {
     // 普通搜索把中文写法换成英文语法；AI 搜索是自然语言，原样交给模型
     const value = ai ? raw.trim() : normalizeQuery(raw);
-    const next = new URLSearchParams(params);
-    next.delete('thread');
+    const next = selectMail(params);
     if (value) next.set('q', value);
     else next.delete('q');
     if (ai && value) next.set('ai', '1');
@@ -149,17 +182,18 @@ export function MailPage() {
   };
 
   const selectAlias = (nextAlias: string | null) => {
-    const next = new URLSearchParams(params);
-    next.delete('thread');
+    const next = selectMail(params);
     if (nextAlias) next.set('alias', nextAlias);
     else next.delete('alias');
     setParams(next);
   };
 
   const threadList = aiMode ? (
-    <AiSearchResults q={q} selected={selected} onSelect={(id) => setParam('thread', id)} onPlain={() => onSearch(q, false)} />
+    <AiSearchResults q={q} selected={selected} onSelect={(id) => setParams(selectMail(params, id))} onPlain={() => onSearch(q, false)} />
   ) : (
     <ThreadList
+      key={layout}
+      layout={layout}
       view={view}
       accountId={accountId}
       folderId={folderId}
@@ -168,10 +202,29 @@ export function MailPage() {
       inJunk={inJunk}
       q={q}
       selected={selected}
-      onSelect={(id) => setParam('thread', id)}
-      onRemoved={(ids) => selected && ids.includes(selected) && setParam('thread', null)}
+      onSelect={(row) => {
+        focus.current = { threadId: row.threadId, messageId: row.latestMessageId };
+        setParams(selectMail(params, row.threadId, layout === 'list' ? row.latestMessageId : undefined));
+      }}
+      onRemoved={(ids) => selected && ids.includes(selected) && closeReader()}
       unreadOnly={unreadOnly}
       onUnreadOnly={(on) => setParam('filter', on ? 'unread' : null)}
+    />
+  );
+
+  const reader = threadId && (
+    <ThreadView
+      key={`${threadId}:${messageId ?? ''}`}
+      threadId={threadId}
+      messageId={messageId}
+      onResolveThread={(id) => {
+        if (focus.current?.threadId === threadId) focus.current.threadId = id;
+        setParams(selectMail(params, id, messageId), { replace: true });
+      }}
+      inTrash={inTrash}
+      merged={merged}
+      onBack={narrow ? closeReader : undefined}
+      onDone={closeReader}
     />
   );
 
@@ -203,15 +256,14 @@ export function MailPage() {
     if (curId !== null && prev.accountId === curId && aliasParam) {
       const target = aliasParam.toLowerCase();
       if (prev.addrs.includes(target) && !curLower.includes(target)) {
-        const next = new URLSearchParams(params);
-        next.delete('thread');
+        const next = selectMail(params);
         next.delete('alias');
         setParams(next);
       }
     }
     prevAccountAddrsRef.current = { accountId: curId, addrs: curLower };
   }, [activeAccount?.id, activeAccountAddrs, aliasParam, params, setParams]);
-  const showAliasBar = Boolean(activeAccount && activeAccountAddrs.length > 1 && !aiMode && !hideTop && !(narrow && selected));
+  const showAliasBar = Boolean(activeAccount && activeAccountAddrs.length > 1 && !aiMode && !hideTop && !(narrow && reader));
   const aliasScopeUnreadless = Boolean(folder && ['\\Sent', '\\Drafts', '\\Junk', '\\Trash'].includes(folder.specialUse ?? ''));
   const allScopeCount = folder
     ? { total: folder.localCount, unread: folder.unreadCount }
@@ -379,6 +431,20 @@ export function MailPage() {
                 placeholder={aiMode ? t.mail.aiPlaceholder : narrow && !searching ? t.mail.searchIn(title) : t.mail.searchAll}
                 onSearch={onSearch}
               />
+              {!threadOnly && !(narrow && reader) && (
+                <Segmented<MailLayout>
+                  aria-label={t.mail.layout}
+                  size={narrow ? 'small' : 'middle'}
+                  disabled={saving}
+                  value={layout}
+                  options={[
+                    { value: 'thread', label: t.mail.conversations },
+                    { value: 'list', label: t.mail.list },
+                  ]}
+                  onChange={changeLayout}
+                  style={{ flex: 'none' }}
+                />
+              )}
               <Button
                 type="primary"
                 className="mail-compose-btn"
@@ -547,7 +613,7 @@ export function MailPage() {
         </div>
       )}
       {/* 窄屏列表单行快切带：在邮箱内显示该邮箱文件夹 + 未读筛选；在全局视图直接切常用视图（不重复显示标题） */}
-      {narrow && !selected && !searchOpen && !q && (
+      {narrow && !reader && !searchOpen && !q && (
         <div className="mail-quick-strip">
           <div className="mail-quick-views">
             {activeAccount ? (
@@ -595,6 +661,20 @@ export function MailPage() {
               })
             )}
           </div>
+          {mobile && !threadOnly && (
+            <Segmented<MailLayout>
+              aria-label={t.mail.layout}
+              size="small"
+              disabled={saving}
+              value={layout}
+              options={[
+                { value: 'thread', label: t.mail.conversations },
+                { value: 'list', label: t.mail.list },
+              ]}
+              onChange={changeLayout}
+              style={{ flex: 'none', marginInlineStart: 'auto' }}
+            />
+          )}
         </div>
       )}
       {/* 搜索条件标签；侧栏点进来的单个分类、标签筛选标题已经写明，不再重复 */}
@@ -604,29 +684,14 @@ export function MailPage() {
         </div>
       )}
       {narrow ? (
-        <div style={{ flex: 1, minHeight: 0 }}>
-          {selected ? (
-            <ThreadView
-              key={selected}
-              threadId={selected}
-              inTrash={inTrash}
-              merged={merged}
-              onBack={() => setParam('thread', null)}
-              onDone={() => setParam('thread', null)}
-            />
-          ) : (
-            threadList
-          )}
-        </div>
+        <div style={{ flex: 1, minHeight: 0 }}>{reader || threadList}</div>
       ) : (
         <Splitter className="mail-splitter" style={{ flex: 1, minHeight: 0 }}>
           <Splitter.Panel defaultSize="38%" min={280} max="60%">
             {threadList}
           </Splitter.Panel>
-          <Splitter.Panel min={340}>
-            {selected ? (
-              <ThreadView key={selected} threadId={selected} inTrash={inTrash} merged={merged} onDone={() => setParam('thread', null)} />
-            ) : (
+          <Splitter.Panel min={360}>
+            {reader || (
               <Flex align="center" justify="center" style={{ height: '100%' }}>
                 <Empty description={t.mail.selectToRead} />
               </Flex>

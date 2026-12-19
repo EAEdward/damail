@@ -132,7 +132,9 @@ describe('alias discovery DB & API integration', () => {
     assert.equal(emails.includes('outlook_7d227487ca0177c2@outlook.com'), false);
     assert.equal(emails.includes('noreply@example.com'), false);
 
-    const byEmail = new Map(data.candidates.map((c: { email: string; kind: string; autoAdopt: boolean }) => [c.email, c]));
+    const byEmail = new Map<string, { email: string; kind: string; autoAdopt: boolean }>(
+      data.candidates.map((c: { email: string; kind: string; autoAdopt: boolean }) => [c.email, c]),
+    );
     assert.equal(byEmail.get('github001@custom.example')?.kind, 'domain');
     assert.equal(byEmail.get('github001@custom.example')?.autoAdopt, true);
     assert.equal(byEmail.get('main.user+billing@gmail.com')?.kind, 'plus');

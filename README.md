@@ -33,7 +33,7 @@ AI agents get scoped, auditable access to it through MCP and a REST API.
 
 | | |
 |---|---|
-| **Mail** | IMAP IDLE push, Microsoft Graph, threading, cross-folder dedup, CJK-friendly search, rich-text compose, signatures, undo send, scheduled send |
+| **Mail** | IMAP IDLE push, Microsoft Graph, threading, cross-folder dedup, CJK-friendly search, rich-text compose, sending aliases, signatures, undo send, scheduled send |
 | **Phishing detection (Beta)** | Checks mail offline by default, with optional AI analysis. Review alerts in the Risky view and confirm before opening flagged links. Legitimate mail can trigger warnings. |
 | **AI** | Mail analysis (category, priority, needs-reply, summary, extracted info), custom labels suggested from your mail, natural-language search, a chat assistant that cites sources, one-click translation, token usage and cost tracking |
 | **Automation** | Inbox rules with AI conditions and dry runs, notifications to Bark, WeCom, DingTalk, Feishu, Telegram or a webhook, daily and weekly reports, mail stats, awaiting-reply tracking, follow-up reminders |
@@ -91,11 +91,11 @@ claude mcp add --transport http damail https://mail.example.com/mcp \
 
 **AI assistants.** Proactive assistants such as **Claude Duet**, **ChatGPT dots**, **Grok Bot** and **Meta Muse** connect the same way, through their custom connector settings with OAuth. Once connected they can brief you on new mail, flag what needs a reply and draft answers for your approval. Setup for each assistant is in [AI assistants](https://damail.app/docs/assistants/).
 
-An agent never sees tools it isn't allowed to use. Here is what happens when an agent sends the same test email with and without `send`:
+API keys only expose tools within their permissions; over OAuth, all OAuth-scoped tools are listed for step-up authorization, and the server checks granted scopes on every call. Here is what happens when an agent sends the same test email with and without `send`:
 
 | | Without `send` | With `send` |
 | --- | --- | --- |
-| Tools | `request_send` | `request_send` and `send_draft` |
+| Allowed tools | `request_send` | `request_send` and `send_draft` |
 | What happens | The email goes to **Drafts → Awaiting approval** and is sent only after you approve it on the web | The email is sent after `SEND_DELAY_SEC` seconds (10 by default), with no approval step |
 | How you stop it | Edit, approve or reject it | Undo it within the delay window |
 | Limits | None needed | Over OAuth, each authorization can send at most 10 emails per hour (adjustable in settings, 0 turns direct sending off). API keys have no hourly cap |
@@ -163,7 +163,7 @@ pnpm dev                                                         # API on :8787,
 
 ```bash
 pnpm typecheck   # type-check the server and the web app
-pnpm test        # server tests against a separate damail_test database
+pnpm test        # web and server tests (server uses a separate damail_test database)
 ```
 
 The GreenMail container provides local test accounts, so development never needs a real mailbox. The [development guide](https://damail.app/docs/development/) covers the project layout and test data.

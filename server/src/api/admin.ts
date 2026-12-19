@@ -26,6 +26,7 @@ import {
   removeIgnoredAliases,
   scanAccountAliases,
 } from '../services/alias-discovery.js';
+import { accountOrder, saveAccountOrder } from '../services/account-order.js';
 
 const sendAliasInput = z.object({
   email: z
@@ -141,8 +142,18 @@ export const adminRoutes = new Hono<AppEnv>()
   })
 
   .get('/accounts', async (c) => {
-    const rows = await db.select().from(accounts).orderBy(accounts.id);
+    const rows = await db.select().from(accounts).orderBy(...accountOrder(c.var.auth.userId));
     return c.json(rows.map(publicAccount));
+  })
+  .put('/accounts/order', async (c) => {
+    const parsed = z.object({ ids: z.array(z.number().int().positive()) }).safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) return c.json(badRequest(parsed.error), 400);
+    const { ids } = parsed.data;
+    if (new Set(ids).size !== ids.length) return c.json({ error: L('邮箱不能重复', 'Duplicate mail accounts') }, 400);
+    if (!(await saveAccountOrder(c.var.auth.userId, ids))) {
+      return c.json({ error: L('邮箱列表已变更，请重新排序', 'The account list has changed. Please reorder it again.') }, 409);
+    }
+    return c.json({ ok: true });
   })
   .post('/accounts/test', async (c) => {
     const body = await c.req.json().catch(() => ({}));

@@ -4,6 +4,7 @@ import { App, Button, Drawer, Empty, Flex, Popconfirm, Skeleton, Space, Switch, 
 import { useEffect, useState } from 'react';
 import { SenderAvatar } from '../../components/SenderAvatar';
 import { SignatureModal } from '../../components/SignatureModal';
+import { AccountOrderButton } from '../../components/AccountOrderButton';
 import { useSearchParams } from 'react-router';
 import { api, type Account, type AccountSummary, type Folder } from '../../api';
 import { useAccounts, useFolders } from '../../hooks/data';
@@ -200,6 +201,7 @@ export function AccountsPage() {
           <Typography.Text type="secondary">{t.accounts.desc}</Typography.Text>
         </div>
         <Space size={8} wrap>
+          <AccountOrderButton accounts={accounts.data ?? []} />
           <Button icon={<ScanOutlined />} loading={scanningAll} onClick={() => void scanAllAliases()}>
             {t.accounts.scanAllAliases}
           </Button>

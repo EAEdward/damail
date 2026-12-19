@@ -443,7 +443,7 @@ export function SearchBox({ q, aiMode, narrow, placeholder, onSearch }: Props) {
 
   let index = 0;
   return (
-    <div className="mail-search-box" style={{ flex: 1, minWidth: 0, maxWidth: 600, marginLeft: 'auto', position: 'relative' }}>
+    <div className="mail-search-box" style={{ flex: narrow ? '1 1 170px' : 1, minWidth: 0, maxWidth: 600, marginLeft: 'auto', position: 'relative' }}>
       <Input
         ref={ref}
         className="mail-search"

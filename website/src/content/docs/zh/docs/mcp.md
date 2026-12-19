@@ -39,15 +39,19 @@ ChatGPT 等不方便填 Key 的客户端用 OAuth 登录授权，见 [ChatGPT �
 | 权限 | 能做什么 | 对应的工具 |
 |---|---|---|
 | `read`（总是包含） | 读取邮件、会话、附件、草稿、统计、报告、通讯录 | `list_accounts` `list_folders` `search_emails` `semantic_search` `get_email` `get_thread` `get_attachment` `get_stats` `list_waiting` `list_subscriptions` `list_contacts` `translate_email` `get_report` `list_reports` `list_drafts` `get_draft` |
-| `organize` | 标记已读 / 星标、归档、删除到已删除、移动、跟进提醒 | `mark_emails` `move_emails` `set_follow_up` `clear_follow_up` |
+| `organize` | 标记已读 / 星标、标记无需回复、归档、删除到已删除、移动、跟进提醒 | `mark_emails` `move_emails` `set_needs_reply` `set_follow_up` `clear_follow_up` |
 | `draft` | 写草稿、回复、转发，提交审批，撤销 | `create_draft` `update_draft` `delete_draft` `request_send` `cancel_send` |
 | `send` | 不经审批直接发送（仍有撤销窗口）、退订 | `send_draft` `unsubscribe` |
 | `automation` | 查看、试运行、创建、修改、删除收信规则；管理忽略名单；列出通知渠道（不含密钥） | `list_rules` `test_rule` `create_rule` `update_rule` `delete_rule` `list_channels` `list_ignored_senders` `ignore_sender` `unignore_sender` |
 
-- 没有权限的工具**不会注册**，Agent 根本看不到；每次调用时服务端还会再检查一次
+- 使用 API Key 时，没有权限的工具**不会注册**，Agent 根本看不到；通过 [OAuth](/zh/docs/oauth/) 接入时，开放给 OAuth 的工具都会列出以支持按需逐步授权。每次调用时服务端都会再校验权限
 - 限定了邮箱的 Key 只能看到这些邮箱的邮件，也只能管理只作用于这些邮箱的规则
 - Key 只能修改自己创建的草稿；审批（批准 / 拒绝）只能在网页上操作
 - 模型配置和通知渠道的配置含密钥，只能在网页上管理
+
+## AI 预算用尽后
+
+如果 `semantic_search` 或 `translate_email` 返回 `ai_budget_exceeded`，请先告知用户本次操作可能产生额外费用。只有用户明确同意后，才能在本次工具调用中加入 `confirm_budget: true` 重试。后续调用需要重新确认。读取已有译文无需确认，使用 `force: true` 重新翻译时仍需确认。
 
 ## 有无 `send` 权限的区别
 

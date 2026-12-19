@@ -2,11 +2,11 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { pollIntervalMsOf } from '../config.js';
 import { db } from '../db/index.js';
 import { accounts, folders, messages, type Account, type Folder } from '../db/schema.js';
-import { bus } from '../lib/events.js';
+import { bus, newMessagesEvent } from '../lib/events.js';
 import { isMessageDataError } from '../lib/db-errors.js';
 import { applyScannedAliases, scheduleAutoAliasPrune } from '../services/alias-discovery.js';
 import { ingestMessage } from '../services/ingest.js';
-import { onNewMessage } from '../services/pipeline.js';
+import { isRecentMessage, onNewMessage } from '../services/pipeline.js';
 import { proxyUrlById } from '../services/proxy.js';
 import {
   cloudmailApiKey,
@@ -180,7 +180,7 @@ export class CloudMailWorker {
     let sinceId = vf.inbox.lastUid;
     const isInitial = sinceId === 0;
     const touched = new Set<number>();
-    const newInboxIds: number[] = [];
+    const newInbox: Array<{ id: number; date: Date; threadId: string; sender: string; subject: string; seen: boolean }> = [];
 
     for (;;) {
       if (this.abort.signal.aborted) return;
@@ -233,7 +233,14 @@ export class CloudMailWorker {
           if (res.inserted) {
             touched.add(target.id);
             if (!isInitial && target.id === vf.inbox.id) {
-              newInboxIds.push(res.id);
+              newInbox.push({
+                id: res.id,
+                date: res.date,
+                threadId: res.threadId,
+                sender: res.sender,
+                subject: res.subject,
+                seen: res.seen,
+              });
             }
           }
         } catch (err) {
@@ -264,10 +271,11 @@ export class CloudMailWorker {
       for (const folderId of touched) {
         bus.publish({ type: 'messages.updated', accountId: this.accountId, folderId });
       }
-      if (newInboxIds.length) {
-        bus.publish({ type: 'messages.new', accountId: this.accountId, folderId: vf.inbox.id, count: newInboxIds.length });
-        for (const id of newInboxIds) {
-          onNewMessage(id);
+      if (newInbox.length) {
+        const incoming = newInbox.filter((m) => !m.seen && isRecentMessage(m.date));
+        bus.publish(newMessagesEvent('cloudmail', vf.inbox, newInbox.length, incoming));
+        for (const m of newInbox) {
+          await onNewMessage(m.id, m.date);
         }
       }
     }

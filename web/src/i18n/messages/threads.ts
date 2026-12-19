@@ -1,4 +1,17 @@
 const zh = {
+  individual: {
+    deleteForeverTitle: (n: number) => `彻底删除 ${n} 封邮件？`,
+    select: '选择这封邮件',
+    selectAll: '全选已加载的邮件',
+    selected: (n: number) => `已选 ${n} 封邮件`,
+    loaded: (n: number) => `已加载 ${n} 封邮件`,
+    total: (n: number) => `共 ${n} 封邮件`,
+    noUnread: '没有未读邮件',
+    ctx: {
+      labelAdded: (name: string, n: number) => `已给 ${n} 封邮件加上「${name}」`,
+      labelRemoved: (name: string, n: number) => `已从 ${n} 封邮件去掉「${name}」`,
+    },
+  },
   batchDone: {
     read: '已标为已读',
     unread: '已标为未读',
@@ -61,6 +74,19 @@ const zh = {
 };
 
 const en: typeof zh = {
+  individual: {
+    deleteForeverTitle: (n: number) => `Permanently delete ${n} ${n === 1 ? 'email' : 'emails'}?`,
+    select: 'Select this email',
+    selectAll: 'Select all loaded emails',
+    selected: (n: number) => `${n} selected`,
+    loaded: (n: number) => `${n} loaded`,
+    total: (n: number) => `${n} ${n === 1 ? 'email' : 'emails'}`,
+    noUnread: 'No unread emails',
+    ctx: {
+      labelAdded: (name: string, n: number) => `Added "${name}" to ${n} ${n === 1 ? 'email' : 'emails'}`,
+      labelRemoved: (name: string, n: number) => `Removed "${name}" from ${n} ${n === 1 ? 'email' : 'emails'}`,
+    },
+  },
   batchDone: {
     read: 'Marked as read',
     unread: 'Marked as unread',
