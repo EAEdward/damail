@@ -24,6 +24,7 @@ import { auditAdminRoutes } from './api/audit-admin.js';
 import { updateRoutes } from './api/updates.js';
 import { oauthRoutes as mcpOAuthRoutes } from './oauth/routes.js';
 import { ActionError } from './services/actions.js';
+import { AiBudgetExceeded } from './services/ai-budget.js';
 import { AiQueueFullError } from './services/ai-limit.js';
 import { describeImapError } from './sync/imap.js';
 
@@ -84,6 +85,10 @@ export function createApp() {
   app.route('/api/admin', updateRoutes);
 
   app.onError((err, c) => {
+    if (err instanceof AiBudgetExceeded) {
+      c.header('X-DaMail-AI-Budget', 'exhausted');
+      return c.json({ code: 'ai_budget_exceeded', error: err.message }, 409);
+    }
     if (err instanceof ActionError) return c.json({ error: err.message }, err.status);
     if (err instanceof ZodError) return c.json({ error: err.issues[0]?.message ?? t().common.invalidParams }, 400);
     // AI 排队已满是暂时的，提示客户端稍后重试

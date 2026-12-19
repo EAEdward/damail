@@ -394,12 +394,19 @@ async function loopAnthropic(c: AssistantConfig, auth: AuthContext, system: stri
       wrote = true;
       emit({ type: 'text', delta });
     });
+    const usage: AiUsage = {};
     let msg: Anthropic.Message;
     try {
       msg = await stream.finalMessage();
+      setAnthropicUsage(usage, msg.usage);
+      await recordAiRequest(c, 'assistant', {
+        started,
+        usage,
+        error: msg.stop_reason === 'refusal' ? L('模型拒绝处理这个请求', 'The model refused this request') : null,
+      });
     } catch (err) {
       if (signal.aborted) {
-        recordAiRequest(c, 'assistant', { started, error: L('已中止', 'Aborted') });
+        await recordAiRequest(c, 'assistant', { started, error: L('已中止', 'Aborted') });
         return;
       }
       if (err instanceof Anthropic.RateLimitError) noteRateLimited(c.channelId, parseRetryAfter(err.headers?.get('retry-after')));
@@ -407,19 +414,12 @@ async function loopAnthropic(c: AssistantConfig, auth: AuthContext, system: stri
         err instanceof Anthropic.APIError
           ? new AiError(L(`AI 接口错误 ${err.status ?? ''}：${err.message}`, `AI API error ${err.status ?? ''}: ${err.message}`))
           : (err as Error);
-      recordAiRequest(c, 'assistant', { started, error: e.message });
+      await recordAiRequest(c, 'assistant', { started, error: e.message });
       throw e;
     } finally {
       release();
     }
     noteAiSuccess(c.channelId);
-    const usage: AiUsage = {};
-    setAnthropicUsage(usage, msg.usage);
-    recordAiRequest(c, 'assistant', {
-      started,
-      usage,
-      error: msg.stop_reason === 'refusal' ? L('模型拒绝处理这个请求', 'The model refused this request') : null,
-    });
     addRound(totals, c, usage, started, firstAt);
     if (msg.stop_reason === 'refusal') throw new AiError(L('模型拒绝处理这个请求', 'The model refused this request'));
     if (msg.stop_reason === 'pause_turn') {
@@ -441,9 +441,9 @@ async function loopAnthropic(c: AssistantConfig, auth: AuthContext, system: stri
   emit({ type: 'text', delta: L('\n\n（工具调用次数达到上限，先回答到这里）', '\n\n(Tool call limit reached; stopping here)') });
 }
 
-function handleOpenAIStreamError(err: unknown, c: AssistantConfig, started: number, usage: AiUsage, signal: AbortSignal): 'aborted' | never {
+async function handleOpenAIStreamError(err: unknown, c: AssistantConfig, started: number, usage: AiUsage, signal: AbortSignal): Promise<'aborted'> {
   if (signal.aborted || err instanceof OpenAI.APIUserAbortError) {
-    recordAiRequest(c, 'assistant', { started, usage, error: L('已中止', 'Aborted') });
+    await recordAiRequest(c, 'assistant', { started, usage, error: L('已中止', 'Aborted') });
     return 'aborted';
   }
   if (err instanceof AiError) throw err;
@@ -454,7 +454,7 @@ function handleOpenAIStreamError(err: unknown, c: AssistantConfig, started: numb
       : err instanceof OpenAI.APIError
         ? L(`AI 接口错误 ${err.status ?? ''}：${openaiErrorMessage(err)}`, `AI API error ${err.status ?? ''}: ${openaiErrorMessage(err)}`)
         : L(`读取 AI 回复中断：${(err as Error).message}`, `AI response interrupted: ${(err as Error).message}`);
-  recordAiRequest(c, 'assistant', { started, usage, error: message });
+  await recordAiRequest(c, 'assistant', { started, usage, error: message });
   throw new AiError(message);
 }
 
@@ -526,20 +526,21 @@ async function loopOpenAI(c: AssistantConfig, auth: AuthContext, system: string,
         if (choice.finish_reason) finish = choice.finish_reason;
       }
       if (signal.aborted) {
-        recordAiRequest(c, 'assistant', { started, usage, error: L('已中止', 'Aborted') });
+        await recordAiRequest(c, 'assistant', { started, usage, error: L('已中止', 'Aborted') });
         return;
       }
+      await recordAiRequest(c, 'assistant', {
+        started,
+        usage,
+        error: finish === 'length' && calls.length ? L('输出被截断，工具参数不完整', 'Output truncated; tool arguments incomplete') : null,
+      });
     } catch (err) {
-      if (handleOpenAIStreamError(err, c, started, usage, signal) === 'aborted') return;
+      await handleOpenAIStreamError(err, c, started, usage, signal);
+      return;
     } finally {
       release();
     }
     noteAiSuccess(c.channelId);
-    recordAiRequest(c, 'assistant', {
-      started,
-      usage,
-      error: finish === 'length' && calls.length ? L('输出被截断，工具参数不完整', 'Output truncated; tool arguments incomplete') : null,
-    });
     addRound(totals, c, usage, started, firstAt);
 
     const valid = calls.filter((x) => x && x.name);
@@ -584,8 +585,8 @@ async function loopOpenAIResponses(c: AssistantConfig, auth: AuthContext, system
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const started = Date.now();
     const usage: AiUsage = {};
-    const fail = (message: string) => {
-      recordAiRequest(c, 'assistant', { started, usage, error: message });
+    const fail = async (message: string) => {
+      await recordAiRequest(c, 'assistant', { started, usage, error: message });
       return new AiError(message);
     };
     let text = '';
@@ -682,30 +683,31 @@ async function loopOpenAIResponses(c: AssistantConfig, auth: AuthContext, system
           case 'response.failed': {
             setOpenAIResponsesUsage(usage, ev.response.usage);
             const msg = ev.response.error?.message || L('模型请求失败', 'Model request failed');
-            throw fail(L(`AI 接口错误：${msg}`, `AI API error: ${msg}`));
+            throw await fail(L(`AI 接口错误：${msg}`, `AI API error: ${msg}`));
           }
           case 'response.incomplete': {
             setOpenAIResponsesUsage(usage, ev.response.usage);
             const reason = ev.response.incomplete_details?.reason;
-            throw fail(reason ? L(`输出未完成（${reason}）`, `Response incomplete (${reason})`) : L('输出未完成', 'Response incomplete'));
+            throw await fail(reason ? L(`输出未完成（${reason}）`, `Response incomplete (${reason})`) : L('输出未完成', 'Response incomplete'));
           }
           case 'error': {
             const msg = ev.message || L('模型请求失败', 'Model request failed');
-            throw fail(L(`AI 接口错误：${msg}`, `AI API error: ${msg}`));
+            throw await fail(L(`AI 接口错误：${msg}`, `AI API error: ${msg}`));
           }
         }
       }
       if (signal.aborted) {
-        recordAiRequest(c, 'assistant', { started, usage, error: L('已中止', 'Aborted') });
+        await recordAiRequest(c, 'assistant', { started, usage, error: L('已中止', 'Aborted') });
         return;
       }
+      await recordAiRequest(c, 'assistant', { started, usage, error: null });
     } catch (err) {
-      if (handleOpenAIStreamError(err, c, started, usage, signal) === 'aborted') return;
+      await handleOpenAIStreamError(err, c, started, usage, signal);
+      return;
     } finally {
       release();
     }
     noteAiSuccess(c.channelId);
-    recordAiRequest(c, 'assistant', { started, usage, error: null });
     addRound(totals, c, usage, started, firstAt);
 
     // 优先使用 response.completed 里的完整 output，否则按 output_index 回退到流式收集的结果

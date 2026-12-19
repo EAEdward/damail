@@ -2,6 +2,7 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/index.js';
 import { reports, settings, type Report, type ReportData, type ReportItem } from '../db/schema.js';
+import { AiBudgetExceeded } from './ai-budget.js';
 import { categoryLabel, generateText, getAiConfig } from './ai.js';
 import { isIgnoredSql } from './contacts.js';
 import { currentLocale, intlLocale, L, t } from '../i18n/index.js';
@@ -282,14 +283,17 @@ function describeForSummary(kind: ReportKind, title: string, d: ReportData) {
   return lines.join('\n');
 }
 
-async function writeSummary(kind: ReportKind, title: string, data: ReportData) {
+async function writeSummary(kind: ReportKind, title: string, data: ReportData, opts: { notify?: boolean; budgetConfirmed?: boolean }) {
   const [s, ai] = await Promise.all([getReportSettings(), getAiConfig()]);
   if (!s.aiSummary || !ai.enabled) return { summary: null, summaryError: null };
   if (data.received === 0 && data.sent === 0) return { summary: null, summaryError: null };
   try {
-    const summary = await generateText(summarySystem(), describeForSummary(kind, title, data), { purpose: 'report', maxTokens: 2048, config: ai });
+    const summary = await generateText(summarySystem(), describeForSummary(kind, title, data), {
+      purpose: 'report', maxTokens: 2048, config: { ...ai, budgetConfirmed: opts.budgetConfirmed },
+    });
     return { summary: summary.slice(0, 4000), summaryError: null };
   } catch (err) {
+    if (err instanceof AiBudgetExceeded && !opts.notify) throw err;
     return { summary: null, summaryError: (err as Error).message };
   }
 }
@@ -315,7 +319,7 @@ const inflight = new Set<string>();
  * 生成（或重新生成）某个周期的报告。anchor 是周期内的任意时刻，默认取上一个完整周期。
  * 自动生成的完整周期首次生成时推送给订阅了 report.daily / report.weekly 的渠道。
  */
-export async function generateReport(kind: ReportKind, anchor?: Date, opts: { notify?: boolean } = {}) {
+export async function generateReport(kind: ReportKind, anchor?: Date, opts: { notify?: boolean; budgetConfirmed?: boolean } = {}) {
   const now = new Date();
   const { start, end } = periodOf(kind, anchor ?? new Date(now.getTime() - (kind === 'daily' ? DAY : 7 * DAY)));
   if (start > now) throw new Error(L('这个周期还没开始', 'This period has not started yet'));
@@ -331,7 +335,7 @@ export async function generateReport(kind: ReportKind, anchor?: Date, opts: { no
       (until < end
         ? L('（截至 {t}）', ' (as of {t})').replace('{t}', `${String(until.getHours()).padStart(2, '0')}:${String(until.getMinutes()).padStart(2, '0')}`)
         : '');
-    const { summary, summaryError } = await writeSummary(kind, title, data);
+    const { summary, summaryError } = await writeSummary(kind, title, data, opts);
     const existed = await db.query.reports.findFirst({ where: and(eq(reports.kind, kind), eq(reports.periodStart, start)), columns: { id: true } });
     const [row] = await db
       .insert(reports)

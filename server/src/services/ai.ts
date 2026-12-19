@@ -70,6 +70,8 @@ export type AiSettings = {
 
 /** 解析好渠道后实际调用用的配置 */
 export type AiConfig = {
+  // 仅对用户明确确认的本次操作有效，不写入模型设置。
+  budgetConfirmed?: boolean;
   enabled: boolean;
   channelId: string | null;
   channelName: string | null;
@@ -525,14 +527,14 @@ export function channelHeaders(c: ClientTarget, session = 'default'): Record<str
   };
 }
 
-export function anthropicClient(c: ClientTarget, opts: Pick<ClientOpts, 'session'> = {}) {
+export function anthropicClient(c: ClientTarget, opts: Pick<ClientOpts, 'session' | 'maxRetries'> = {}) {
   if (!c.apiKey) throw new AiError(t().ai.errors.noApiKey);
   const headers = channelHeaders(c, opts.session);
   return new Anthropic({
     apiKey: c.apiKey,
     baseURL: c.baseUrl || undefined,
     timeout: 120_000,
-    maxRetries: 2,
+    maxRetries: opts.maxRetries ?? 2,
     ...(Object.keys(headers).length ? { defaultHeaders: headers } : {}),
   });
 }
@@ -589,8 +591,8 @@ async function classifyWithAnthropic(c: AiConfig, content: string, purpose: AiPu
   const keys = labels.map((l) => labelKey(l.id));
   const withLabels = keys.length ? InsightSchema.extend({ labels: z.array(z.enum(keys as [string, ...string[]])) }) : InsightSchema;
   const schema = phishing ? withLabels.extend({ phishing: PhishingSchema }) : withLabels;
-  return trackAi(c, purpose, async (usage) => {
-    const client = anthropicClient(c, { session: purpose });
+  return trackAi(c, purpose, async (usage, maxRetries) => {
+    const client = anthropicClient(c, { session: purpose, maxRetries });
     let res;
     try {
       res = await client.beta.messages.parse({
@@ -618,8 +620,8 @@ async function classifyWithAnthropic(c: AiConfig, content: string, purpose: AiPu
 
 /** OpenAI 兼容接口（DeepSeek、通义千问、Kimi、本地 Ollama 等）：用 JSON 模式输出，再用同一个 schema 校验 */
 async function chatCompletions(c: AiConfig, system: string, user: string, json: boolean, purpose: AiPurpose): Promise<string> {
-  const client = openaiClient(c, { session: purpose });
-  return trackAi(c, purpose, async (usage) => {
+  return trackAi(c, purpose, async (usage, maxRetries) => {
+    const client = openaiClient(c, { session: purpose, maxRetries });
     let res: OpenAI.Chat.Completions.ChatCompletion;
     try {
       res = await client.chat.completions.create({
@@ -642,8 +644,8 @@ async function chatCompletions(c: AiConfig, system: string, user: string, json: 
 
 /** OpenAI Responses API（POST {baseUrl}/responses）：非流式单轮文本或 JSON 输出 */
 async function openaiResponses(c: AiConfig, system: string, user: string, json: boolean, purpose: AiPurpose): Promise<string> {
-  const client = openaiClient(c, { session: purpose });
-  return trackAi(c, purpose, async (usage) => {
+  return trackAi(c, purpose, async (usage, maxRetries) => {
+    const client = openaiClient(c, { session: purpose, maxRetries });
     let res: OpenAI.Responses.Response;
     try {
       res = await client.responses.create({
@@ -750,8 +752,8 @@ export async function generateText(system: string, user: string, opts: { purpose
   if (!c.enabled) throw new AiError(t().ai.errors.disabled);
   if (c.provider !== 'anthropic') return (await openaiText(c, system, user, false, opts.purpose)).trim();
 
-  return trackAi(c, opts.purpose, async (usage) => {
-    const client = anthropicClient(c, { session: opts.purpose });
+  return trackAi(c, opts.purpose, async (usage, maxRetries) => {
+    const client = anthropicClient(c, { session: opts.purpose, maxRetries });
     let res;
     try {
       res = await client.beta.messages.create({
@@ -765,7 +767,6 @@ export async function generateText(system: string, user: string, opts: { purpose
     } catch (err) {
       mapAnthropicError(err);
     }
-    setAnthropicUsage(usage, res.usage);
     setAnthropicUsage(usage, res.usage);
     if (res.stop_reason === 'refusal') throw new AiError(t().ai.errors.refused);
     const text = res.content
@@ -837,8 +838,8 @@ export async function generateJson<T>(
     return parsed.data;
   }
 
-  return trackAi(c, opts.purpose, async (usage) => {
-    const client = anthropicClient(c, { session: opts.purpose });
+  return trackAi(c, opts.purpose, async (usage, maxRetries) => {
+    const client = anthropicClient(c, { session: opts.purpose, maxRetries });
     let res;
     try {
       res = await client.beta.messages.parse({
@@ -852,6 +853,7 @@ export async function generateJson<T>(
     } catch (err) {
       mapAnthropicError(err);
     }
+    setAnthropicUsage(usage, res.usage);
     if (res.stop_reason === 'refusal') throw new AiError(t().ai.errors.refused);
     if (res.stop_reason === 'max_tokens') throw new AiError(t().ai.errors.truncated);
     if (!res.parsed_output) throw new AiError(t().ai.errors.unparsable);

@@ -4,6 +4,7 @@ import { Alert, App, Button, Card, Flex, Form, InputNumber, Progress, Space, Spi
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, type IgnoredSender } from '../../api';
+import { AnalysisBudgetWarning } from './AiBudgetPanel';
 import { AccountScope, accountScopeRule } from '../../components/AccountScope';
 import { SettingRow } from '../../components/SettingsPage';
 import { intlLocale, t } from '../../i18n';
@@ -120,6 +121,7 @@ export function AnalysisPage() {
             </Button>
           </Flex>
 
+          {aiReady && <AnalysisBudgetWarning />}
           {!aiReady && (
             <Alert
               type="warning"

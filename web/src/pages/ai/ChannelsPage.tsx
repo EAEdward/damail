@@ -92,7 +92,7 @@ const EVENT_GROUPS: Array<{ key: keyof Messages['channels']['groups']; keys: str
   { key: 'received', keys: ['message.received', 'message.important', 'message.verification'] },
   { key: 'sending', keys: ['draft.pending', 'draft.sent', 'draft.failed', 'followup.due'] },
   { key: 'reports', keys: ['report.daily', 'report.weekly'] },
-  { key: 'system', keys: ['account.error'] },
+  { key: 'system', keys: ['account.error', 'ai.budget'] },
 ];
 const RECOMMENDED_EVENTS = ['message.important', 'message.verification', 'draft.pending', 'followup.due', 'account.error'];
 

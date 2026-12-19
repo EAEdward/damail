@@ -24,6 +24,7 @@ import {
   saveAnalysisSettings,
   testAiConfig,
 } from '../services/ai.js';
+import { checkAiBudget, getAiBudget, saveAiBudget } from '../services/ai-budget.js';
 import { aiChannelStatus } from '../services/ai-limit.js';
 import { recostAiRequests, referencePrices } from '../services/ai-prices.js';
 import { AI_PURPOSES, AI_STATS_RANGES, getAiStats, listAiRequests, type AiStatsRange } from '../services/ai-usage.js';
@@ -212,6 +213,7 @@ export const automationAdminRoutes = new Hono<AppEnv>()
       .parse(await c.req.json());
     const ch = await draftChannel(body.channel);
     if (ch.provider === 'anthropic' && !ch.apiKey) return c.json({ ok: false, error: L('请先填写 API Key', 'Enter the API key first') });
+    await checkAiBudget(c.req.header('X-DaMail-AI-Budget') === 'confirm');
     try {
       return c.json({
         ok: true,
@@ -275,6 +277,12 @@ export const automationAdminRoutes = new Hono<AppEnv>()
       throw new ActionError((err as Error).message, 400);
     }
   })
+  .get('/ai/budget', async (c) => c.json(await getAiBudget()))
+  .put('/ai/budget', async (c) => {
+    const budget = await saveAiBudget(await c.req.json());
+    audit(actorOf(c.var.auth), 'settings.ai.budget', { detail: budget.config });
+    return c.json(budget);
+  })
   .get('/ai/stats', async (c) => {
     const days = Number(c.req.query('days') ?? 7);
     if (!AI_STATS_RANGES.includes(days as AiStatsRange)) throw new ActionError(L('days 只能是 1 / 7 / 30 / 90', 'days must be 1 / 7 / 30 / 90'), 400);
@@ -287,7 +295,9 @@ export const automationAdminRoutes = new Hono<AppEnv>()
       .parse(await c.req.json().catch(() => ({})));
     const cfg = await getAiConfig();
     if (!cfg.enabled || !cfg.apiKey) throw new ActionError(L('请先启用 AI 并保存 API Key', 'Enable AI and save an API key first'), 400);
-    return c.json(await backfillInsights(limit, accountIds));
+    const confirmed = c.req.header('X-DaMail-AI-Budget') === 'confirm';
+    await checkAiBudget(confirmed);
+    return c.json(await backfillInsights(limit, accountIds, confirmed));
   })
   .get('/ai/analysis', async (c) => {
     const s = await getAiSettings();

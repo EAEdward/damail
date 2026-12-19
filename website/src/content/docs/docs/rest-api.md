@@ -7,6 +7,10 @@ Every endpoint accepts `Authorization: Bearer <API key>`, or a web session. Perm
 
 Message details, attachments and raw `.eml` downloads fetch and cache the complete original if background sync stored a truncated preview. The first read may take longer; later reads use the local cache. Failed downloads return an error and can be retried.
 
+## AI budget
+
+When a budget is exhausted, semantic search, translation and reanalysis requests that need the model return HTTP `409` with the header `X-DaMail-AI-Budget: exhausted` and code `ai_budget_exceeded`. Retry with `X-DaMail-AI-Budget: confirm` only after the user accepts potential additional charges for that operation. Reading a cached translation requires no confirmation.
+
 ## Mail
 
 The `view` parameter accepts `inbox`, `important`, `unread`, `starred`, `sent`, `junk`, `risky` and `all`. The threads endpoint also supports `waiting` for conversations awaiting a reply.

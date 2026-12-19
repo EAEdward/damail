@@ -43,6 +43,7 @@ import {
 } from '../services/mail.js';
 import { L, pickLocale } from '../i18n/index.js';
 import { addIgnored, isIgnoredSender, listIgnored, removeIgnored } from '../services/contacts.js';
+import { AiBudgetExceeded, checkAiBudget } from '../services/ai-budget.js';
 import { getAiConfig } from '../services/ai.js';
 import { enqueue } from '../services/jobs.js';
 
@@ -184,9 +185,9 @@ export const v1Routes = new Hono<AppEnv>()
     // 搜索是只读操作，网页上的搜索和普通 GET 一样不记录
     if (c.var.auth.kind === 'session') skipRequestAudit();
     try {
-      return c.json(await semanticSearch(c.var.auth.scope, q, { limit }));
+      return c.json(await semanticSearch(c.var.auth.scope, q, { limit, budgetConfirmed: c.req.header('X-DaMail-AI-Budget') === 'confirm' }));
     } catch (err) {
-      if (err instanceof ActionError) throw err;
+      if (err instanceof ActionError || err instanceof AiBudgetExceeded) throw err;
       throw new ActionError(L(`AI 搜索失败：${(err as Error).message}`, `AI search failed: ${(err as Error).message}`));
     }
   })
@@ -199,7 +200,9 @@ export const v1Routes = new Hono<AppEnv>()
   // 一键翻译：译文按目标语言保存，再次请求直接返回；force 重新翻译
   .post('/messages/:id/translate', async (c) => {
     const { force } = z.object({ force: z.boolean().optional() }).parse(await c.req.json().catch(() => ({})));
-    const res = await translateMessage(c.var.auth.scope, Number(c.req.param('id')), { force });
+    const res = await translateMessage(c.var.auth.scope, Number(c.req.param('id')), {
+      force, budgetConfirmed: c.req.header('X-DaMail-AI-Budget') === 'confirm',
+    });
     return res ? c.json(res) : c.json({ error: 'not found' }, 404);
   })
   // 重新做一次 AI 分析（分类、摘要、抽取，检测方式选了 AI 时含钓鱼判断）：排进任务队列，完成后事件流通知前端刷新
@@ -210,7 +213,9 @@ export const v1Routes = new Hono<AppEnv>()
     if (await isIgnoredSender(msg.from.address)) {
       throw new ActionError(L('发件人在忽略名单里，不会送给 AI 分析', 'The sender is on the ignore list and is never sent to AI'));
     }
-    await enqueue('process_message', { messageId: msg.id, analyzeOnly: true, reanalyze: true });
+    const budgetConfirmed = c.req.header('X-DaMail-AI-Budget') === 'confirm';
+    await checkAiBudget(budgetConfirmed);
+    await enqueue('process_message', { messageId: msg.id, analyzeOnly: true, reanalyze: true, budgetConfirmed });
     return c.json({ queued: true }, 202);
   })
   .get('/messages/:id/raw', async (c) => {
@@ -428,7 +433,9 @@ export const v1Routes = new Hono<AppEnv>()
       const queue: HubEvent[] = [];
       let wake: (() => void) | null = null;
       const unsubscribe = bus.subscribe((ev) => {
-        if (scope.accountIds && !scope.accountIds.includes(ev.accountId)) return;
+        if (ev.type === 'ai.budget') {
+          if (c.var.auth.kind !== 'session') return;
+        } else if (scope.accountIds && !scope.accountIds.includes(ev.accountId)) return;
         queue.push(!previews && ev.type === 'messages.new' ? { ...ev, inbox: undefined } : ev);
         wake?.();
       });

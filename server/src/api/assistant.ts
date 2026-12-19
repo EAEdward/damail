@@ -5,6 +5,7 @@ import { requireSession, type AppEnv } from '../auth/index.js';
 import type { AssistantMessage, AssistantStep } from '../db/schema.js';
 import { L } from '../i18n/index.js';
 import { EFFORTS, getAiSettings, getAssistantAiConfig } from '../services/ai.js';
+import { checkAiBudget } from '../services/ai-budget.js';
 import { runAssistant, type AssistantEvent } from '../services/assistant.js';
 import { getThreadSubject } from '../services/mail.js';
 import {
@@ -82,6 +83,8 @@ export const assistantRoutes = new Hono<AppEnv>()
     const { conversationId, content, channelId, model, effort, context } = chatInput.parse(await c.req.json());
     const userId = c.var.auth.userId;
     const auth = c.var.auth;
+    // 在创建会话、保存提问、生成标题和开启 SSE 之前拦截，确认重发不会产生重复消息。
+    await checkAiBudget(c.req.header('X-DaMail-AI-Budget') === 'confirm');
     const isNew = !conversationId;
     // 只接受当前登录用户能看到的会话，主题以数据库为准
     const subject = context ? await getThreadSubject(auth.scope, context.threadId) : null;

@@ -41,6 +41,7 @@ export function newMessagesEvent(
 }
 
 export type HubEvent =
+  | { type: 'ai.budget'; period: 'daily' | 'monthly'; reached: boolean; percent: number; spent: number; limit: number }
   | { type: 'account.status'; accountId: number; status: string; error?: string | null }
   | NewMessages
   | { type: 'messages.updated'; accountId: number; folderId: number }

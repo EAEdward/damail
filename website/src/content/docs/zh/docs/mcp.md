@@ -49,6 +49,10 @@ ChatGPT 等不方便填 Key 的客户端用 OAuth 登录授权，见 [ChatGPT �
 - Key 只能修改自己创建的草稿；审批（批准 / 拒绝）只能在网页上操作
 - 模型配置和通知渠道的配置含密钥，只能在网页上管理
 
+## AI 预算用尽后
+
+如果 `semantic_search` 或 `translate_email` 返回 `ai_budget_exceeded`，请先告知用户本次操作可能产生额外费用。只有用户明确同意后，才能在本次工具调用中加入 `confirm_budget: true` 重试。后续调用需要重新确认。读取已有译文无需确认，使用 `force: true` 重新翻译时仍需确认。
+
 ## 有无 `send` 权限的区别
 
 同一封测试邮件，Agent 在两种权限下发送的结果：

@@ -17,6 +17,7 @@ const EVENT_LABELS = () => ({
   'draft.sent': L('邮件已发送', 'Mail sent'),
   'draft.failed': L('邮件发送失败', 'Mail failed to send'),
   'followup.due': L('跟进提醒到期，发出的邮件还没有回复', 'Follow-up due: no reply to a sent message yet'),
+  'ai.budget': L('AI 预算预警和自动分析暂停', 'AI budget warnings and analysis pauses'),
   'account.error': L('邮箱账户连接异常', 'Mailbox connection problem'),
   'report.daily': L('每日邮件日报', 'Daily mail report'),
   'report.weekly': L('每周邮件周报', 'Weekly mail report'),

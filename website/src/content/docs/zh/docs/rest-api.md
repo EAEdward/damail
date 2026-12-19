@@ -7,6 +7,10 @@ description: REST API、收信规则格式和 Webhook
 
 邮件详情、附件和原始 `.eml` 接口会按需补齐被后台截断的邮件，再返回完整内容；首次读取大邮件可能较慢，后续读取使用本地缓存。失败时返回错误，客户端可以重试。
 
+## AI 预算
+
+AI 预算用尽后，需要调用模型的语义搜索、翻译和重新分析请求会返回 HTTP `409`，响应头为 `X-DaMail-AI-Budget: exhausted`，错误码为 `ai_budget_exceeded`。仅在用户确认本次操作可能产生额外费用后，带上 `X-DaMail-AI-Budget: confirm` 重发该请求。读取缓存译文无需确认。
+
 ## 邮件
 
 列表的 `view` 可选 `inbox`、`important`、`unread`、`starred`、`sent`、`junk`、`risky` 和 `all`。会话接口另支持 `waiting`（等回复）。

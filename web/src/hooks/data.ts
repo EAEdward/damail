@@ -1,3 +1,4 @@
+import { App } from 'antd';
 import { openLiveSession } from '../lib/liveSession';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useRef } from 'react';
@@ -85,6 +86,20 @@ export function useDraftList(status: string) {
 /** 订阅服务端 SSE：有新邮件或状态变化时刷新相关查询 */
 export function useLiveEvents(userId: number) {
   const qc = useQueryClient();
+  const { notification } = App.useApp();
+  const onBudget = useEffectEvent((raw: string) => {
+    const { period, percent, reached } = JSON.parse(raw) as { period: 'daily' | 'monthly'; percent: number; reached: boolean };
+    const labels = t.aiUsage.budget;
+    notification.warning({
+      key: `ai-budget-${period}`,
+      title: labels.notification(labels[period], percent),
+      description: reached ? labels.paused : labels.details,
+      onClick: () => navigate('/ai/stats'),
+      style: { cursor: 'pointer' },
+    });
+    void qc.invalidateQueries({ queryKey: ['ai-budget'] });
+    void qc.invalidateQueries({ queryKey: ['ai-stats'] });
+  });
   const desktop = useDesktopNotifications(userId) && desktopPermission() === 'granted';
   const previousDesktop = useRef(desktop);
   const navigate = useNavigate();
@@ -113,6 +128,7 @@ export function useLiveEvents(userId: number) {
         schedule('threads', 'thread', 'accounts', 'folders', 'stats');
         onInbox(signal, (e as MessageEvent).data);
       });
+      es.addEventListener('ai.budget', (e) => onBudget((e as MessageEvent).data));
       es.addEventListener('messages.updated', () => schedule('threads', 'thread', 'accounts', 'folders', 'stats'));
       es.addEventListener('account.status', () => schedule('accounts', 'folders'));
       es.addEventListener('followups.updated', () => schedule('threads', 'thread', 'stats'));
