@@ -237,20 +237,19 @@ export async function setMessageLabels(scope: Scope, messageId: number, change: 
   return (await labelsForMessages([messageId])).get(messageId) ?? [];
 }
 
-/** 按会话加、去掉标签（列表右键菜单、多选）：会话里范围内的每封邮件都改，规则同 setMessageLabels */
-export async function setThreadLabels(scope: Scope, threadIds: string[], change: { add?: number[]; remove?: number[] }) {
+/** 列表右键、多选：只改所选邮件，或会话里范围内的每封邮件。 */
+export async function setBatchLabels(scope: Scope, change: ({ threadIds: string[] } | { ids: number[] }) & { add?: number[]; remove?: number[] }) {
   const add = [...new Set(change.add ?? [])];
   const remove = [...new Set(change.remove ?? [])].filter((id) => !add.includes(id));
   const ids = [...add, ...remove];
-  if (!ids.length || !threadIds.length) return { updated: 0 };
+  if (!ids.length) return { updated: 0 };
+  const selected = 'threadIds' in change ? inArray(messages.threadId, change.threadIds) : inArray(messages.id, change.ids);
   const known = await db.select({ id: labels.id }).from(labels).where(inArray(labels.id, ids));
   if (known.length !== ids.length) throw notFound();
   const msgs = await db
     .select({ id: messages.id })
     .from(messages)
-    .where(
-      and(inArray(messages.threadId, threadIds), scope.accountIds ? inArray(messages.accountId, scope.accountIds.length ? scope.accountIds : [-1]) : undefined),
-    );
+    .where(and(selected, scope.accountIds ? inArray(messages.accountId, scope.accountIds) : undefined));
   if (!msgs.length) return { updated: 0 };
   const rows = msgs.flatMap((m) => [
     ...add.map((labelId) => ({ messageId: m.id, labelId, source: 'manual', removed: false })),

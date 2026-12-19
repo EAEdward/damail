@@ -34,6 +34,7 @@ export const users = pgTable('users', {
   passwordHash: text().notNull(),
   // 界面语言（zh-CN / en），也决定通知、报告、AI 回答等用哪种语言
   locale: text().notNull().default('zh-CN'),
+  mailLayout: text().$type<'thread' | 'list'>().notNull().default('thread'),
   // 退出登录时加一，之前签发的会话（包括被复制走的 cookie）全部失效
   sessionEpoch: integer().notNull().default(0),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
@@ -254,6 +255,17 @@ export const messages = pgTable(
     index('messages_references').using('gin', t.references),
     index('messages_search_trgm').using('gin', sql`${t.searchText} gin_trgm_ops`),
   ],
+);
+
+// 旧通知、报告中的会话链接在合并后仍可打开。映射始终直接指向当前会话。
+export const threadAliases = pgTable(
+  'thread_aliases',
+  {
+    accountId: integer().notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    oldId: text().notNull(),
+    threadId: text().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.oldId, t.accountId] }), index('thread_aliases_target').on(t.accountId, t.threadId)],
 );
 
 export type Account = typeof accounts.$inferSelect;

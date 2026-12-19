@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router';
 import { api, type LabelBrief } from '../api';
 import { useLabels } from '../hooks/data';
 import { pickText, t, useLocale } from '../i18n';
+import { readerKey } from '../lib/readerCache';
 import { labelQuery } from '../lib/search';
 
 export const labelUrl = (name: string) => `/mail?view=all&q=${encodeURIComponent(labelQuery(name))}`;
@@ -89,7 +90,7 @@ export function MessageLabels({ messageId, threadId, labels }: { messageId: numb
   const save = useMutation({
     mutationFn: (body: { add?: number[]; remove?: number[] }) => api(`/api/v1/messages/${messageId}/labels`, { method: 'PUT', body }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['thread', threadId] });
+      qc.invalidateQueries({ queryKey: readerKey(threadId) });
       qc.invalidateQueries({ queryKey: ['threads'] });
       qc.invalidateQueries({ queryKey: ['stats'] });
       qc.invalidateQueries({ queryKey: ['labels'] });

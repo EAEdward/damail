@@ -6,7 +6,7 @@ import { config } from '../config.js';
 import { audit, skipRequestAudit } from '../lib/audit.js';
 import { ActionError, deleteMessages, moveMessages, setFlags, setReplyDismissed, threadMessageIds } from '../services/actions.js';
 import { clearFollowUp, setFollowUp } from '../services/followups.js';
-import { labelNames, listLabels, setMessageLabels, setThreadLabels } from '../services/labels.js';
+import { labelNames, listLabels, setBatchLabels, setMessageLabels } from '../services/labels.js';
 import { listCategories } from '../services/catalog.js';
 import { listSubscriptions, querySubscriptions, unsubscribe } from '../services/subscriptions.js';
 import { semanticSearch } from '../services/semantic.js';
@@ -64,6 +64,11 @@ const batchAction = z.object({
   ]),
   folderId: z.number().int().optional(),
 });
+
+const labelChange = {
+  add: z.array(z.number().int()).max(50).optional(),
+  remove: z.array(z.number().int()).max(50).optional(),
+};
 
 const threadBatch = z.object({
   threadIds: z.array(z.string().min(1)).min(1).max(500),
@@ -145,6 +150,7 @@ export const v1Routes = new Hono<AppEnv>()
     return c.json(
       await listThreads({
         scope: c.var.auth.scope,
+        group: c.req.query('group') === 'message' ? 'message' : 'thread',
         view: view && THREAD_VIEWS.has(view) ? view : undefined,
         accountId: num(c.req.query('account')),
         folderId: num(c.req.query('folder')),
@@ -299,7 +305,7 @@ export const v1Routes = new Hono<AppEnv>()
     c.json(listCategories().map((cat) => ({ key: cat.key, ...pickLocale(cat.i18n), i18n: cat.i18n, color: cat.color, builtin: cat.builtin }))),
   )
   .put('/messages/:id/labels', requireScope('organize'), async (c) => {
-    const input = z.object({ add: z.array(z.number().int()).max(50).optional(), remove: z.array(z.number().int()).max(50).optional() }).parse(await body(c));
+    const input = z.object(labelChange).parse(await body(c));
     const id = Number(c.req.param('id'));
     const labels = await setMessageLabels(c.var.auth.scope, id, input);
     audit(actorOf(c.var.auth), 'message.labels', { target: `message:${id}`, detail: input });
@@ -352,16 +358,18 @@ export const v1Routes = new Hono<AppEnv>()
     return c.json(await setFlags(scope, ids, { seen: true }));
   })
 
-  // 按会话加、去掉标签
+  // 按会话或单封邮件批量加、去掉标签。用明确的目标类型，避免误改同会话的其他邮件。
   .post('/threads/labels', requireScope('organize'), async (c) => {
     const input = z
-      .object({
-        threadIds: z.array(z.string().min(1)).min(1).max(500),
-        add: z.array(z.number().int()).max(50).optional(),
-        remove: z.array(z.number().int()).max(50).optional(),
-      })
+      .object({ threadIds: z.array(z.string().min(1)).min(1).max(500), ...labelChange })
       .parse(await body(c));
-    const res = await setThreadLabels(c.var.auth.scope, input.threadIds, input);
+    const res = await setBatchLabels(c.var.auth.scope, input);
+    audit(actorOf(c.var.auth), 'message.labels', { detail: input });
+    return c.json(res);
+  })
+  .post('/messages/labels', requireScope('organize'), async (c) => {
+    const input = z.object({ ids: z.array(z.number().int().positive()).min(1).max(500), ...labelChange }).parse(await body(c));
+    const res = await setBatchLabels(c.var.auth.scope, input);
     audit(actorOf(c.var.auth), 'message.labels', { detail: input });
     return c.json(res);
   })

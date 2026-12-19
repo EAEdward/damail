@@ -9,11 +9,13 @@ description: REST API、收信规则格式和 Webhook
 
 ## 邮件
 
+列表的 `view` 可选 `inbox`、`important`、`unread`、`starred`、`sent`、`junk`、`risky` 和 `all`。会话接口另支持 `waiting`（等回复）。
+
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/v1/accounts` | 邮箱列表、状态、未读数 |
 | GET | `/api/v1/folders?account=` | 文件夹 |
-| GET | `/api/v1/threads?view=&account=&folder=&q=&cursor=` | 会话列表，`view` 为 `inbox` `important` `unread` `starred` `sent` `junk` `all` |
+| GET | `/api/v1/threads?view=&account=&folder=&q=&cursor=&group=` | 默认按会话展示。`group=message` 时逐封分页，以 `latestMessageId` 作为行标识。「等回复」按会话展示。 |
 | GET | `/api/v1/threads/:threadId` | 会话详情 |
 | GET | `/api/v1/messages?q=&account=&cursor=&limit=` | 扁平邮件搜索 |
 | GET | `/api/v1/messages/:id?format=text` | 邮件详情 |
@@ -23,6 +25,7 @@ description: REST API、收信规则格式和 Webhook
 | POST | `/api/v1/threads/batch` | `{threadIds, action}`，`read` `unread` `star` `unstar` `archive` `trash`（organize） |
 | POST | `/api/v1/threads/mark-read` | `{view?, account?, folder?, q?}` 把筛选结果全部标为已读（organize） |
 | POST | `/api/v1/messages/batch` | `{ids, action, folderId?}`，另支持 `junk` `inbox` `move`（organize） |
+| POST | `/api/v1/messages/labels` | `{ids, add?, remove?}` 给选定的邮件批量添加或移除标签（organize） |
 | GET | `/api/v1/stats` | 概况 |
 | GET | `/api/v1/analytics?days=7\|30\|90\|365` | 分析看板数据 |
 | GET | `/api/v1/reports?kind=daily\|weekly` | 日报 / 周报列表 |

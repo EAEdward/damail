@@ -9,11 +9,13 @@ Message details, attachments and raw `.eml` downloads fetch and cache the comple
 
 ## Mail
 
+The `view` parameter accepts `inbox`, `important`, `unread`, `starred`, `sent`, `junk`, `risky` and `all`. The threads endpoint also supports `waiting` for conversations awaiting a reply.
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/v1/accounts` | Mailboxes, status and unread counts |
 | GET | `/api/v1/folders?account=` | Folders |
-| GET | `/api/v1/threads?view=&account=&folder=&q=&cursor=` | Threads; `view` is `inbox` `important` `unread` `starred` `sent` `junk` `all` |
+| GET | `/api/v1/threads?view=&account=&folder=&q=&cursor=&group=` | Defaults to threads. Use `group=message` for one row per email. Use `latestMessageId` as the row ID in this mode. Awaiting reply always groups by thread. |
 | GET | `/api/v1/threads/:threadId` | Thread detail |
 | GET | `/api/v1/messages?q=&account=&cursor=&limit=` | Flat message search |
 | GET | `/api/v1/messages/:id?format=text` | Message detail |
@@ -23,6 +25,7 @@ Message details, attachments and raw `.eml` downloads fetch and cache the comple
 | POST | `/api/v1/threads/batch` | `{threadIds, action}`: `read` `unread` `star` `unstar` `archive` `trash` (organize) |
 | POST | `/api/v1/threads/mark-read` | `{view?, account?, folder?, q?}` mark everything matching as read (organize) |
 | POST | `/api/v1/messages/batch` | `{ids, action, folderId?}`, also `junk` `inbox` `move` (organize) |
+| POST | `/api/v1/messages/labels` | `{ids, add?, remove?}` applies label IDs to the selected emails (organize) |
 | GET | `/api/v1/stats` | Overview |
 | GET | `/api/v1/analytics?days=7\|30\|90\|365` | Analytics data |
 | GET | `/api/v1/reports?kind=daily\|weekly` | Daily / weekly reports |

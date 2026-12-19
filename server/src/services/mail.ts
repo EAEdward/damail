@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { db } from '../db/index.js';
 import { findAttachmentPart } from '../lib/mime-part.js';
-import { accounts, drafts, folders, messageInsights, messages, type Message, type MessageInsight } from '../db/schema.js';
+import { accounts, drafts, folders, messageInsights, messages, threadAliases, type Message, type MessageInsight } from '../db/schema.js';
 import { escapeLike, parseSearchQuery } from '../lib/search-query.js';
 import { isIgnoredSql } from './contacts.js';
 import { dueFollowUpCount, findWaiting, followUpsFor, type WaitingInfo } from './followups.js';
@@ -169,7 +169,7 @@ export async function unreadMessageIds(opts: Omit<ListOptions, 'cursor' | 'limit
 /** 会话列表：按会话最新一封邮件排序 */
 export type ThreadSummary = Awaited<ReturnType<typeof hydrateThreads>>[number] & { waiting?: WaitingInfo };
 
-export async function listThreads(opts: ListOptions): Promise<{ items: ThreadSummary[]; nextCursor: string | null }> {
+export async function listThreads(opts: ListOptions & { group?: 'thread' | 'message' }): Promise<{ items: ThreadSummary[]; nextCursor: string | null }> {
   if (opts.view === 'waiting' && !opts.q && !opts.folderId) {
     const rows = await findWaiting(opts.scope, opts.accountId);
     if (!rows.length) return { items: [], nextCursor: null };
@@ -180,6 +180,7 @@ export async function listThreads(opts: ListOptions): Promise<{ items: ThreadSum
     const waiting = new Map(rows.map((r) => [r.threadId, r.waiting]));
     return { items: items.map((t) => ({ ...t, waiting: waiting.get(t.threadId) })), nextCursor: null };
   }
+  if (opts.group === 'message') return listIndividualMessages(opts);
   const limit = clampLimit(opts.limit);
   const cursor = decodeCursor(opts.cursor);
   const conds = await buildFilters(opts);
@@ -258,6 +259,28 @@ function sameMailKey(m: SQL, fallback: SQL) {
     ELSE ${m}.message_id || chr(10) || lower(coalesce(${m}.from_address, '')) || chr(10) || ${m}.subject END`;
 }
 
+// 两种列表都只取摘要列，长正文、附件清单、搜索全文等留到阅读时再取。
+const summaryColumns = {
+  id: messages.id,
+  accountId: messages.accountId,
+  subject: messages.subject,
+  snippet: messages.snippet,
+  fromName: messages.fromName,
+  fromAddress: messages.fromAddress,
+  seen: messages.seen,
+  flagged: messages.flagged,
+  hasAttachments: messages.hasAttachments,
+};
+const insightColumns = {
+  messageId: messageInsights.messageId,
+  category: messageInsights.category,
+  priority: messageInsights.priority,
+  needsReply: messageInsights.needsReply,
+  replyDismissedAt: messageInsights.replyDismissedAt,
+  extracted: messageInsights.extracted,
+  phishing: messageInsights.phishing,
+};
+
 /** 按会话补全列表需要的字段：最后一封的内容、参与人、未读和星标汇总；合并了副本的，未读、星标、邮箱把副本也算上 */
 async function hydrateThreads(rows: { thread_id: string; last_date: Date; latest_id: string; copy_threads?: string[] }[], scope: Scope) {
   const scopeCond = scope.accountIds ? (scope.accountIds.length ? sql`AND m2.account_id = ANY(${sql.param(scope.accountIds)}::int[])` : sql`AND false`) : sql``;
@@ -270,7 +293,7 @@ async function hydrateThreads(rows: { thread_id: string; last_date: Date; latest
 
   const [latest, aggregates, threadLabels] = await Promise.all([
     db
-      .select({ m: messages, insight: messageInsights })
+      .select({ m: summaryColumns, insight: insightColumns })
       .from(messages)
       .leftJoin(messageInsights, eq(messageInsights.messageId, messages.id))
       .where(inArray(messages.id, latestIds)),
@@ -338,33 +361,21 @@ async function hydrateThreads(rows: { thread_id: string; last_date: Date; latest
   });
 }
 
-/** 扁平邮件搜索（给 Agent 用，不按会话聚合） */
-export async function searchMessages(opts: ListOptions) {
-  const limit = clampLimit(opts.limit, 50);
+/** 先按单封邮件筛选和分页。同一会话的多封邮件可以分布在不同页。 */
+async function messagePage(opts: ListOptions, limit: number) {
   const cursor = decodeCursor(opts.cursor);
-  const conds = await buildFilters({ ...opts, view: opts.view ?? 'all' });
+  const conds = await buildFilters(opts);
   if (cursor) conds.push(sql`(${messages.date}, ${messages.id}) < (${cursor.date}::timestamptz, ${cursor.id})`);
 
   const rows = await db
     .select({
-      id: messages.id,
+      ...summaryColumns,
       threadId: messages.threadId,
-      accountId: messages.accountId,
       accountEmail: accounts.email,
       folder: folders.path,
-      subject: messages.subject,
-      fromName: messages.fromName,
-      fromAddress: messages.fromAddress,
       to: messages.to,
       date: messages.date,
-      snippet: messages.snippet,
-      seen: messages.seen,
-      flagged: messages.flagged,
-      hasAttachments: messages.hasAttachments,
-      category: messageInsights.category,
-      priority: messageInsights.priority,
-      summary: messageInsights.summary,
-      phishing: messageInsights.phishing,
+      insight: { ...insightColumns, summary: messageInsights.summary },
     })
     .from(messages)
     .innerJoin(folders, eq(folders.id, messages.folderId))
@@ -375,13 +386,51 @@ export async function searchMessages(opts: ListOptions) {
     .limit(limit + 1);
 
   const page = rows.slice(0, limit);
-  const risks = await risksFor(page.map((r) => ({ id: r.id, phishing: r.phishing })));
-  const items = page.map(({ phishing: _p, ...r }) => ({
+  const risks = await risksFor(page.map((r) => ({ id: r.id, phishing: r.insight?.phishing })));
+  const last = page.at(-1);
+  return { page, risks, nextCursor: rows.length > limit && last ? encodeCursor(last.date, last.id) : null };
+}
+
+/** 列表模式的状态、标签和操作都只对应当前这一封。保留真实 threadId，便于进入完整会话。 */
+async function listIndividualMessages(opts: ListOptions) {
+  const { page, risks, nextCursor } = await messagePage(opts, clampLimit(opts.limit));
+  const labels = await labelsForMessages(page.map((m) => m.id));
+  const items = page.map((m) => {
+    const risk = risks.get(m.id);
+    const insight = briefInsight(risk ? guardInsight(m.insight, risk) : m.insight);
+    return {
+      threadId: m.threadId,
+      latestMessageId: m.id,
+      subject: m.subject,
+      snippet: m.snippet,
+      from: { name: m.fromName, address: m.fromAddress },
+      participants: [],
+      lastDate: m.date.toISOString(),
+      messageCount: 1,
+      unread: !m.seen,
+      flagged: m.flagged,
+      hasAttachments: m.hasAttachments,
+      hasNeedsReply: !!insight?.needsReply,
+      hasReplyDismissed: !!insight?.replyDismissed,
+      accountIds: [m.accountId],
+      insight,
+      ...(risk ? { risk } : {}),
+      labels: labels.get(m.id) ?? [],
+    };
+  });
+  return { items, nextCursor };
+}
+
+/** Agent 搜索默认覆盖全部邮件，保持原有返回字段。 */
+export async function searchMessages(opts: ListOptions) {
+  const { page, risks, nextCursor } = await messagePage({ ...opts, view: opts.view ?? 'all' }, clampLimit(opts.limit, 50));
+  const items = page.map(({ insight, ...r }) => ({
     ...r,
-    priority: r.priority === 'high' && risks.get(r.id) === 'dangerous' ? 'normal' : r.priority,
+    category: insight?.category ?? null,
+    priority: insight?.priority === 'high' && risks.get(r.id) === 'dangerous' ? 'normal' : insight?.priority ?? null,
+    summary: insight?.summary ?? null,
   }));
-  const last = items[items.length - 1];
-  return { items, nextCursor: rows.length > limit && last ? encodeCursor(last.date, last.id) : null };
+  return { items, nextCursor };
 }
 
 export function inScope(scope: Scope, accountId: number) {
@@ -389,7 +438,7 @@ export function inScope(scope: Scope, accountId: number) {
 }
 
 /** 列表里只带标签需要的字段 */
-function briefInsight(i: MessageInsight | null) {
+function briefInsight(i: Pick<MessageInsight, keyof typeof insightColumns> | null) {
   if (!i) return null;
   const dismissed = Boolean(i.replyDismissedAt);
   return {
@@ -494,7 +543,17 @@ async function withExtras(rows: { m: Message; accountEmail: string; folderPath: 
   });
 }
 
-export async function getThread(scope: Scope, threadId: string) {
+/** 历史链接可能还在使用合并前的会话 ID。别名查找和目标邮件查询都受邮箱范围限制。 */
+async function currentThreadId(scope: Scope, id: string) {
+  const [alias] = await db
+    .select({ threadId: threadAliases.threadId })
+    .from(threadAliases)
+    .where(and(eq(threadAliases.oldId, id), scope.accountIds ? inArray(threadAliases.accountId, scope.accountIds) : undefined));
+  return alias?.threadId ?? id;
+}
+
+export async function getThread(scope: Scope, id: string) {
+  const threadId = await currentThreadId(scope, id);
   const conds = [eq(messages.threadId, threadId)];
   if (scope.accountIds) conds.push(scope.accountIds.length ? inArray(messages.accountId, scope.accountIds) : sql`false`);
   const rows = await db
@@ -550,7 +609,8 @@ async function copyThreadsOf(scope: Scope, threadId: string): Promise<{ threadId
 }
 
 /** 会话主题（第一封邮件的主题），看不到这个会话时返回 null */
-export async function getThreadSubject(scope: Scope, threadId: string) {
+export async function getThreadSubject(scope: Scope, id: string) {
+  const threadId = await currentThreadId(scope, id);
   const conds = [eq(messages.threadId, threadId)];
   if (scope.accountIds) conds.push(scope.accountIds.length ? inArray(messages.accountId, scope.accountIds) : sql`false`);
   const [row] = await db

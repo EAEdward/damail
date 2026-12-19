@@ -7,7 +7,7 @@ import { convert as htmlToText } from 'html-to-text';
 import { simpleParser, type AddressObject, type ParsedMail } from 'mailparser';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
-import { messages, type Address, type AttachmentMeta, type Message } from '../db/schema.js';
+import { messages, threadAliases, type Address, type AttachmentMeta, type Message } from '../db/schema.js';
 import { sha256 } from '../lib/crypto.js';
 import { withBodyUnsubscribe } from '../lib/body-unsubscribe.js';
 import { parseListHeaders } from '../lib/list-headers.js';
@@ -146,21 +146,42 @@ export async function restoreMessageContent(message: Message, source: Buffer): P
 async function resolveThreadId(tx: Tx, accountId: number, messageId: string | null, refs: string[], gmThreadId?: string): Promise<string> {
   if (gmThreadId) return `gm:${accountId}:${gmThreadId}`;
   const conds = [];
-  if (refs.length) conds.push(sql`${messages.messageId} = ANY(${sql.param(refs)}::text[])`);
+  if (refs.length) {
+    conds.push(sql`${messages.messageId} = ANY(${sql.param(refs)}::text[])`);
+    // 同一事项的通知可能都只引用一个未投递或未同步的根邮件。仅匹配完整标识，忽略占位符。
+    const shared = refs.filter((ref) => /^<[^<>@\s]+@[^<>@\s]+>$/.test(ref));
+    if (shared.length) conds.push(sql`${messages.references} && ${sql.param(shared)}::text[]`);
+  }
   if (messageId) {
     conds.push(sql`${messages.references} @> ARRAY[${messageId}]::text[]`);
     conds.push(sql`${messages.messageId} = ${messageId}`);
   }
   if (!conds.length) return randomUUID();
 
+  // 同一邮箱的多个文件夹可能并发入库。先等前一封提交，再检查是否已经有共同引用。
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('damail:thread'), ${accountId}::int)`);
   const rows = await tx
     .selectDistinct({ threadId: messages.threadId })
     .from(messages)
-    .where(and(eq(messages.accountId, accountId), sql`(${sql.join(conds, sql` OR `)})`));
+    .where(and(eq(messages.accountId, accountId), sql`${messages.threadId} NOT LIKE 'gm:%'`, sql`(${sql.join(conds, sql` OR `)})`));
   if (!rows.length) return randomUUID();
 
   const [chosen, ...others] = rows.map((r) => r.threadId).sort();
   if (others.length) {
+    await tx
+      .update(threadAliases)
+      .set({ threadId: chosen })
+      .where(and(eq(threadAliases.accountId, accountId), inArray(threadAliases.threadId, others)));
+    await tx.insert(threadAliases).values(others.map((oldId) => ({ accountId, oldId, threadId: chosen! })));
+    // 回复草稿可以改用其他邮箱发件，仍须跟随原邮件的会话。
+    await tx.execute(sql`
+      UPDATE drafts d SET thread_id = ${chosen}
+      WHERE d.thread_id = ANY(${sql.param(others)}::text[]) AND (
+        d.account_id = ${accountId} OR EXISTS (
+          SELECT 1 FROM messages m WHERE m.id = d.source_message_id AND m.account_id = ${accountId} AND m.thread_id = d.thread_id
+        )
+      )
+    `);
     await tx
       .update(messages)
       .set({ threadId: chosen })

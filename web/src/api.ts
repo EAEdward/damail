@@ -778,7 +778,8 @@ export type ProxyItem = {
 
 export type ProxyTestResult = { ok: true; ms: number } | { ok: false; error: string };
 
-export type CurrentUser = { id: number; username: string; locale: Locale };
+export type MailLayout = 'thread' | 'list';
+export type CurrentUser = { id: number; username: string; locale: Locale; mailLayout: MailLayout };
 
 /** 保存界面语言到账号（换设备也一样，通知、报告、AI 回答也按它生成） */
 export const saveLocale = (locale: Locale) => api<CurrentUser>('/api/auth/locale', { method: 'PUT', body: { locale } });

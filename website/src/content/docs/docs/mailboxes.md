@@ -45,6 +45,17 @@ Microsoft mailboxes send and receive through the Graph API (some personal accoun
 While the app is in **Testing**, only test users can authorize and grants expire after 7 days. For personal use you can publish it; you will see an “unverified app” warning during sign-in — click continue.
 :::
 
+## Switch between threads and individual emails
+
+Choose **Threads** or **List** beside the search box in Mail. Threads is the default. DaMail saves your choice to your login account across devices. Switching keeps your current mailbox, folder, search and unread filter.
+
+- **Threads** shows one row per conversation and a count of its messages. Open a thread to read it in chronological order. The latest email and any unread emails start expanded. Click a message header to expand or collapse it.
+- **List** shows one row per email. Opening an email marks only that message as read. Stars, labels, archiving and deletion apply only to the emails you select.
+
+Gmail supplies its own thread IDs. For other providers, DaMail uses reply and reference headers. Emails in the same mailbox can share a thread even if the original email they reference was never synced. A matching subject alone is insufficient. Existing mail is regrouped automatically on upgrade.
+
+Awaiting reply and AI search still open conversations. Thread links from notifications and reports open the full conversation. Returning to the mail list restores your preferred layout.
+
 ## Reorder accounts
 
 Once you have at least two accounts, click the sort icon next to **Accounts** in the mail sidebar or go to **Settings → Accounts → Reorder accounts**. Drag accounts or use the arrows to move them. You can also sort by name or restore the original order.
